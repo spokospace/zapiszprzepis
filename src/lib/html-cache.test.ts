@@ -72,6 +72,13 @@ describe('what may be cached (guests only)', () => {
       expect(isEdgeCacheable(get(RECIPE, { [name]: '1' })), name).toBe(false)
   })
 
+  it('caches /login only without a query: a ?next= or ?error= page is one per address', () => {
+    expect(isEdgeCacheable(get('https://zapiszprzepis.pl/login'))).toBe(true)
+    expect(isEdgeCacheable(get('https://zapiszprzepis.pl/login?next=%2Fprzepis%2Fa'))).toBe(false)
+    expect(isEdgeCacheable(get('https://zapiszprzepis.pl/login', { cookie: 'sb-abc-auth-token=xyz' }))).toBe(false)
+    expect(isEdgeCacheable(get(`${RECIPE}?from=zupy`))).toBe(true)
+  })
+
   it('keys each URL apart', () => {
     expect(edgeCacheKey(`${RECIPE}?from=zupy`, VERSION)).not.toBe(edgeCacheKey(RECIPE, VERSION))
   })

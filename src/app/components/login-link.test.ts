@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
-import { createElement, type MouseEvent, type ReactElement } from 'react'
+import { type MouseEvent, type ReactElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { LoginLink } from './login-link'
 
@@ -19,7 +19,7 @@ describe('LoginLink', () => {
   afterEach(() => assign.mockReset())
 
   it('links crawlers to plain /login, nofollow', () => {
-    const html = renderToStaticMarkup(createElement(LoginLink, { next: '/przepis/a', children: 'Zaloguj się' }))
+    const html = renderToStaticMarkup(LoginLink({ next: '/przepis/a', children: 'Zaloguj się' }))
     expect(html).toBe('<a href="/login" rel="nofollow">Zaloguj się</a>')
   })
 
