@@ -4,6 +4,32 @@ Dziennik pomiarów produkcji i prób rozwiązań. Nowe wpisy na górze, godziny 
 
 Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichymi minutami, bo błędy trwają dłużej niż samo obciążenie. Pomiary zrobione kilka minut po sobie nie są porównywalne.
 
+## 2026-11-29
+
+### Mapa strony jako plik na produkcji (#784, 22:09–22:31 UTC)
+
+**Co:** czy Supabase nadal blokuje API i czy po scaleniu #784 `/sitemap.xml` jest plikiem z przepisami.
+
+**Jak i wynik:**
+
+| Kiedy | Zapytanie | Wynik |
+| --- | --- | --- |
+| 22:09, przed scaleniem | REST `public_recipes` kluczem publicznym, `Prefer: count=exact` | 200, 932 przepisy (blokada zdjęta) |
+| 22:09 | `GET /sitemap.xml` | 200, `x-opennext: 1` (Worker), 952 adresy, 932 przepisy |
+| 22:09 | `/u/tola`, `/u/uzytkownik-3`, `/u/uzytkownik-4`; `/u/nieistnieje-xyz` | 200; 404 |
+| 22:09 | `GET /llms.txt` | 200, 932 przepisy |
+| 22:20 | `pnpm smoke:prod` (wersja `f12828e6` z 2026-11-28 23:04) | ✓ |
+| 22:23:52 | scalenie #784 (`822adf3`) | build `master` zakończony sukcesem o 22:30, wersja `c7237ee0` wdrożona 22:29:38 |
+| 22:29:44 | `HEAD /sitemap.xml` co 30 s | nagłówek `x-opennext` zniknął |
+| 22:30 | `GET /sitemap.xml` | 200, `application/xml`, bez `x-opennext`, z `ETag` i `CF-Cache-Status: HIT`; 952 adresy: 17 stałych, 932 przepisy, 3 profile; 932 `<lastmod>` |
+| 22:31 | `pnpm smoke:prod` na `c7237ee0` | ✓ (3 strony × 10 prób, 19 plików statycznych, 30 przepisów) |
+
+Błędy z 2026-11-24 (mapa bez przepisów, profile 500) ustąpiły same, gdy wróciła baza, jeszcze przed scaleniem. #784 zmienia to, co stanie się przy następnej przerwie bazy: mapa jest plikiem z builda i nie czyta bazy.
+
+**`lastmod`:** 902 z 932 przepisów ma datę 2026-11-09, 23 mają 2026-11-11, 6 ma 2026-11-10. To dzień przepisania adresów zdjęć na R2 (`--rewrite-db --apply`, wpis z 2026-11-09), które zmieniło `updated_at` prawie wszystkich wierszy. Data jest zgodna z bazą, ale nie mówi, kiedy zmieniła się treść przepisu.
+
+**Nie dowodzi:** że kontrola po wdrożeniu z crona zapisała `ok` dla `c7237ee0` (rekord `deploy-check/last.json` jest w R2, którego token projektu nie czyta; wiersz jest w Observability), ani że mapa przetrwa przerwę bazy na produkcji (sprawdzone tylko lokalnie na atrapie, wpis z 2026-11-24).
+
 ## 2026-11-24
 
 ### Kategorie jako pliki: sprawdzenie na kopii bazy, bez Workera (#739, PR #777)
