@@ -6,6 +6,28 @@ Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichy
 
 ## 2026-12-01
 
+### Profile jako pliki na produkcji po #786 (14:02–14:12 UTC)
+
+**Co:** czy po scaleniu #786 (commit `d745da6`, 14:04:03 UTC) profile `/u/{username}` są na produkcji plikami i czy filtr działa z pliku.
+
+**Jak:** przed scaleniem REST Supabase 200, `pnpm typecheck` i `pnpm test` (2804 testy) na gałęzi połączonej z `master`, `pnpm smoke:prod` ✓. Po buildzie `master` (udany 14:07:58 UTC, wersja Workera `1e8e1548`): `curl -sD -` na `https://zapiszprzepis.pl`, przeglądarka jako gość, `pnpm smoke:prod`.
+
+**Wynik:**
+
+| Zapytanie | Wynik |
+| --- | --- |
+| `GET /u/tola`, `/u/uzytkownik-3`, `/u/uzytkownik-4` | 200, bez `x-opennext`, z `ETag` (plik), z CSP, `X-Frame-Options` i HSTS |
+| `GET /u/tola?kategoria=zupy&strona=2` | 200, ten sam `ETag` co `/u/tola` |
+| `GET /u/uzytkownik-5` (profil bez publicznych przepisów) | 200, `x-opennext: 1` (Worker) |
+| `GET /u/nie-ma-takiego-profilu` | 404, `x-opennext: 1` (Worker) |
+| `GET /przepisy/zupy`, `/sitemap.xml` | 200, pliki; mapa ma 952 adresy |
+
+- Plik Toli: 560 KB, 75 KB gzip.
+- Przeglądarka: `/u/tola?kategoria=zupy` pokazuje „Dodane przepisy: 828”, „Zupy: 32 przepisy” i 12 kart; „Pokaż kolejne” daje 24 karty i `?strona=2` w tym samym dokumencie, pierwsza nowa karta 96 px pod górą okna, żadnego żądania o `/u/…`, 24 z 24 zdjęć wczytane, konsola bez błędów.
+- `pnpm smoke:prod` o 14:08 UTC: ✓ (3 strony × 10 prób, 19 plików statycznych, 30 przepisów).
+
+**Czego to nie dowodzi:** baza odpowiadała, więc prawdziwej przerwy bazy nie było; wynik pokazuje, że te trzy profile nie potrzebują Workera ani bazy. Ramki właściciela na produkcji nie sprawdzano (wymaga zalogowania; sprawdzona lokalnie na koncie QA). Rekordu kontroli po wdrożeniu z crona w R2 nie odczytano.
+
 ### Po scaleniu #777: kategorie jako pliki na produkcji, podgląd #786 z nagłówkami (13:00–13:12 UTC)
 
 **Co:** czy po buildzie `master` z #777 (commit `4afd73a`, scalony 12:58 UTC) kategorie są na produkcji plikami i czy podgląd #786 po połączeniu z gałęzią #777 ma nagłówki bezpieczeństwa na plikach kategorii i profili.
