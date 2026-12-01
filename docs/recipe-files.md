@@ -40,7 +40,7 @@ Każda kategoria jest zapisywana jako `public/przepisy/{kategoria}.html` (#739).
 
 ## Profile jako pliki
 
-Profil `/u/{username}` każdej osoby, która ma publiczny przepis, jest zapisywany jako `public/u/{username}.html` (#783). Strona zawiera karty wszystkich przepisów tej osoby (największy profil: 828), a `?kategoria=` i `?strona=` filtruje przeglądarka, więc jeden plik odpowiada na każdy wariant adresu, Worker się nie uruchamia i profil działa, gdy baza nie odpowiada. Wcześniej strona czytała bazę przy każdym wejściu: od 2026-11-11, przy zablokowanym Supabase (402), każdy profil odpowiadał 500.
+Profil `/u/{username}` każdej osoby, która ma publiczny przepis, jest zapisywany jako `public/u/{username}.html` (#783). Strona zawiera karty wszystkich przepisów tej osoby (największy profil: 828 przepisów, plik 560 KB, 75 KB gzip), a `?kategoria=` i `?strona=` filtruje przeglądarka, więc jeden plik odpowiada na każdy wariant adresu, Worker się nie uruchamia i profil działa, gdy baza nie odpowiada. Wcześniej strona czytała bazę przy każdym wejściu: od 2026-11-11, przy zablokowanym Supabase (402), każdy profil odpowiadał 500.
 
 - Ramka „Tak widzą Twój profil inni” z linkiem do ustawień pojawia się w przeglądarce, po odczytaniu sesji (`ProfileOwnerBox`), więc plik jest taki sam dla wszystkich.
 - Serwer i plik pokazują pierwsze 12 przepisów bez filtra; po wczytaniu JS lista przełącza się na adres. Bez JS link chipa otwiera listę bez filtra, a pozostałe przepisy są zwykłymi linkami w `<noscript>`.

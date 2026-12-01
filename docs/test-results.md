@@ -6,6 +6,28 @@ Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichy
 
 ## 2026-12-01
 
+### Profil jako plik na podglądzie PR #786 (12:12–12:20 UTC)
+
+**Co:** czy build Workers Builds z gałęzi `feat/static-profile-pages` (commit `a7beb10`) zapisał profile jako pliki i czy Cloudflare podaje je bez uruchamiania Workera.
+
+**Jak:** `curl -sD -` na adresie podglądu wersji `5642f3c3` (`https://5642f3c3-zapiszprzepis.szymon-spoko-space.workers.dev`), potem przeglądarka jako gość. Podgląd czyta produkcyjną bazę.
+
+**Wynik:**
+
+| Zapytanie | Wynik |
+| --- | --- |
+| `GET /u/tola`, `/u/uzytkownik-3`, `/u/uzytkownik-4` | 200, bez `x-opennext`, z `ETag` i `CF-Cache-Status` (plik), z CSP, `X-Frame-Options` i HSTS z `public/_headers` |
+| `GET /u/tola?kategoria=zupy&strona=2` | 200, ten sam `ETag` co `/u/tola` (ten sam plik) |
+| `GET /u/tola.html` | 307 na `/u/tola` |
+| `GET /u/uzytkownik-5` (profil bez publicznych przepisów) | 200, `x-opennext: 1` (Worker) |
+| `GET /u/nie-ma-takiego-profilu` | 404, `x-opennext: 1` (Worker) |
+| `GET /przepisy/zupy` (plik z #777) | 200, plik, **bez** CSP, `X-Frame-Options` i HSTS: w `public/_headers` nie ma bloku `/przepisy/*` |
+
+- Rozmiar: `tola` 560 KB (75 KB gzip, 71 KB brotli), `uzytkownik-4` 157 KB (21 KB gzip), `uzytkownik-3` 56 KB (10 KB gzip).
+- Przeglądarka: wejście na `/u/tola?kategoria=zupy` pokazuje „Zupy: 32 przepisy” i 12 kart; chip „Ciasta” daje „Ciasta: 229 przepisów”, a „Pokaż kolejne” 24 karty i `?strona=2` w tym samym dokumencie. Żadnego żądania o `/u/…`; jedyne żądania poza zdjęciami i `/_next/static` to prefetch stron przepisów widocznych kart. Zdjęcia kart wczytane (12 z 12), konsola bez błędów.
+
+**Czego to nie dowodzi:** to podgląd, nie `zapiszprzepis.pl`; po buildzie `master` trzeba powtórzyć `curl -sI https://zapiszprzepis.pl/u/tola` i `pnpm smoke:prod`. Baza odpowiadała, więc przerwy bazy nie było: wynik pokazuje tylko, że plik nie potrzebuje Workera ani bazy. Ramki właściciela na podglądzie nie sprawdzano (logowanie kontem QA działa tylko lokalnie); sprawdzona lokalnie, wpis niżej. Brak nagłówków na plikach kategorii to sprawa #777, nie tego PR.
+
 ### Profil `/u/{username}` jako plik: sprawdzenie lokalne (#783, 11:55–12:10 UTC)
 
 **Co:** czy profil po zmianie z #783 pokazuje wszystkie przepisy osoby, filtruje je w przeglądarce bez pytania serwera i czy skrypt builda zapisuje go jako plik.
@@ -21,7 +43,7 @@ Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichy
 - Eksport: zapisane `tola`, `uzytkownik-3`, `uzytkownik-4`; nazwa bez profilu (404) pominięta. Plik Toli z serwera deweloperskiego ma 567 KB (79 KB gzip): 337 KB to dane kart, 143 KB to 816 linków w `<noscript>`.
 - `pnpm typecheck` i `pnpm test` (2799 testów) przechodzą.
 
-**Czego to nie dowodzi:** nie było pełnego `pnpm build` z eksportem (czyta cały katalog z Supabase), więc rozmiar pliku z builda produkcyjnego i podawanie go przez zasoby Cloudflare bez Workera trzeba potwierdzić na podglądzie PR albo po buildzie `master`. Zachowanie przy niedostępnej bazie wynika z tego, że plik nie pyta serwera; nie było próby z wyłączoną bazą na produkcji.
+**Czego to nie dowodzi:** nie było pełnego `pnpm build` z eksportem (czyta cały katalog z Supabase), więc rozmiar pliku z builda produkcyjnego i podawanie go przez zasoby Cloudflare bez Workera potwierdza dopiero podgląd PR (wpis wyżej). Zachowanie przy niedostępnej bazie wynika z tego, że plik nie pyta serwera; nie było próby z wyłączoną bazą na produkcji.
 
 ## 2026-11-29
 
