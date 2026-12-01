@@ -4,19 +4,22 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   clearDataCache,
-  exportCategoryPages,
   clearSitemap,
+  exportCategoryPages,
   exportHomePage,
-  recipeCategories,
+  exportProfilePages,
   exportRecipeFiles,
   exportSearchPage,
   exportShortfall,
   exportSitemap,
+  profileNames,
+  recipeCategories,
   sitemapRecipeCount,
   sitemapShortfall,
   versionToSave,
   warsawDay,
 } from '../../scripts/export-recipe-files.mjs'
+import { isUsernameShape } from './public-profile'
 import { RECIPE_CATEGORIES } from './recipe-categories'
 
 const PAGE = '<html><script type="application/ld+json">{"@type":"Recipe"}</script></html>'
@@ -123,6 +126,67 @@ describe('exportCategoryPages', () => {
     expect(await exportCategoryPages([], async () => null, dir)).toEqual([])
     expect(existsSync(join(dir, 'public/przepisy'))).toBe(false)
     rmSync(dir, { recursive: true })
+  })
+})
+
+describe('exportProfilePages', () => {
+  const root = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'profile-files-'))
+    mkdirSync(join(dir, 'public'))
+    return dir
+  }
+  const page = (username: string) => `<html><main data-profile-page="${username}"></main></html>`
+
+  it('saves each finished profile under its username', async () => {
+    const dir = root()
+    const saved = await exportProfilePages(['tola', 'uzytkownik-4'], async (u: string) => ({ status: 200, html: page(u) }), dir)
+    expect(saved).toEqual(['tola', 'uzytkownik-4'])
+    expect(readFileSync(join(dir, 'public/u/uzytkownik-4.html'), 'utf8')).toBe(page('uzytkownik-4'))
+    rmSync(dir, { recursive: true })
+  })
+
+  it('leaves on the Worker an error page, another profile, a cut-off page and a failed request', async () => {
+    const dir = root()
+    const pages: Record<string, { status: number; html: string }> = {
+      // The page of the outage that started #783: a 500 for every profile.
+      tola: { status: 500, html: page('tola') },
+      ala: { status: 200, html: page('ola') },
+      ela: { status: 200, html: page('ela').replace('</html>', '') },
+      ola: { status: 200, html: page('ola') },
+    }
+    const fetchPage = async (u: string) => {
+      if (u === 'ula') throw new Error('refused')
+      return pages[u]
+    }
+    expect(await exportProfilePages(['tola', 'ala', 'ela', 'ula', 'ola'], fetchPage, dir)).toEqual(['ola'])
+    expect(readdirSync(join(dir, 'public/u'))).toEqual(['ola.html'])
+    rmSync(dir, { recursive: true })
+  })
+
+  it('removes the files of an earlier build', async () => {
+    const dir = root()
+    mkdirSync(join(dir, 'public/u'))
+    writeFileSync(join(dir, 'public/u/dawna.html'), 'old')
+    expect(await exportProfilePages([], async () => null, dir)).toEqual([])
+    expect(existsSync(join(dir, 'public/u'))).toBe(false)
+    rmSync(dir, { recursive: true })
+  })
+})
+
+describe('profileNames', () => {
+  it('lists each person with a public recipe once, skipping deleted accounts', () => {
+    const rows = [{ author_username: 'tola' }, { author_username: null }, { author_username: 'uzytkownik-4' }, { author_username: 'tola' }]
+    expect(profileNames(rows)).toEqual(['tola', 'uzytkownik-4'])
+  })
+
+  it('drops a name that is not a generated username, so it never becomes a path', () => {
+    expect(profileNames([{ author_username: '../sitemap' }, { author_username: 'Ala' }, { author_username: 'a b' }, {}])).toEqual([])
+  })
+
+  it('agrees with isUsernameShape, which the page checks before it reads a profile', () => {
+    for (const name of ['tola', 'uzytkownik-4', 'a-b-c', 'a--b', '-a', 'a-', 'ąę', 'A', '']) {
+      expect(profileNames([{ author_username: name }]).length === 1, name).toBe(isUsernameShape(name))
+    }
   })
 })
 

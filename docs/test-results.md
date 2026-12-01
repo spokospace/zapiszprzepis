@@ -4,6 +4,68 @@ Dziennik pomiarów produkcji i prób rozwiązań. Nowe wpisy na górze, godziny 
 
 Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichymi minutami, bo błędy trwają dłużej niż samo obciążenie. Pomiary zrobione kilka minut po sobie nie są porównywalne.
 
+## 2026-12-01
+
+### Po scaleniu #777: kategorie jako pliki na produkcji, podgląd #786 z nagłówkami (13:00–13:12 UTC)
+
+**Co:** czy po buildzie `master` z #777 (commit `4afd73a`, scalony 12:58 UTC) kategorie są na produkcji plikami i czy podgląd #786 po połączeniu z gałęzią #777 ma nagłówki bezpieczeństwa na plikach kategorii i profili.
+
+**Jak:** `curl -sD -` na `https://zapiszprzepis.pl` (wersja Workera `5a078860`, wdrożona 13:05:52 UTC) i na podglądzie #786 (wersja `47419edc`, commit `eda7b21`); `pnpm smoke:prod`.
+
+**Wynik:**
+
+| Zapytanie | Wynik |
+| --- | --- |
+| produkcja `GET /przepisy/zupy`, `/przepisy/ciasta?tag=kruche&strona=2` | 200, bez `x-opennext`, z `ETag` (plik), z CSP i HSTS |
+| produkcja `GET /przepisy/ciasta` | 288 KB, 32 KB gzip |
+| produkcja `GET /u/tola` | 200, `x-opennext: 1`: profil nadal z Workera, bo #786 nie jest scalony |
+| podgląd #786 `GET /u/tola`, `/u/uzytkownik-4`, `/przepisy/zupy` | 200, pliki, wszystkie z CSP, `X-Frame-Options` i HSTS |
+| podgląd #786 `GET /u/nie-ma-takiego-profilu` | 404 z Workera |
+
+- `pnpm smoke:prod` o 13:11 UTC: ✓ (3 strony × 10 prób, 19 plików statycznych, 30 przepisów).
+- Test `public-headers.test.ts` przy sześciu blokach w `public/_headers` przekraczał 5 s: wzorzec z `\s+` cofał się wykładniczo przez puste linie między blokami. Po zamianie na `[ \t]+` trwa poniżej 1 ms i nadal wykrywa `Cache-Control` w bloku przepisów i kategorii.
+
+**Czego to nie dowodzi:** filtrów kategorii na produkcji w przeglądarce nie sprawdzano w tym pomiarze (tylko nagłówki i rozmiar). Profile jako pliki są sprawdzone tylko na podglądzie.
+
+### Profil jako plik na podglądzie PR #786 (12:12–12:20 UTC)
+
+**Co:** czy build Workers Builds z gałęzi `feat/static-profile-pages` (commit `a7beb10`) zapisał profile jako pliki i czy Cloudflare podaje je bez uruchamiania Workera.
+
+**Jak:** `curl -sD -` na adresie podglądu wersji `5642f3c3` (`https://5642f3c3-zapiszprzepis.szymon-spoko-space.workers.dev`), potem przeglądarka jako gość. Podgląd czyta produkcyjną bazę.
+
+**Wynik:**
+
+| Zapytanie | Wynik |
+| --- | --- |
+| `GET /u/tola`, `/u/uzytkownik-3`, `/u/uzytkownik-4` | 200, bez `x-opennext`, z `ETag` i `CF-Cache-Status` (plik), z CSP, `X-Frame-Options` i HSTS z `public/_headers` |
+| `GET /u/tola?kategoria=zupy&strona=2` | 200, ten sam `ETag` co `/u/tola` (ten sam plik) |
+| `GET /u/tola.html` | 307 na `/u/tola` |
+| `GET /u/uzytkownik-5` (profil bez publicznych przepisów) | 200, `x-opennext: 1` (Worker) |
+| `GET /u/nie-ma-takiego-profilu` | 404, `x-opennext: 1` (Worker) |
+| `GET /przepisy/zupy` (plik z #777) | 200, plik, **bez** CSP, `X-Frame-Options` i HSTS: w `public/_headers` nie ma bloku `/przepisy/*` |
+
+- Rozmiar: `tola` 560 KB (75 KB gzip, 71 KB brotli), `uzytkownik-4` 157 KB (21 KB gzip), `uzytkownik-3` 56 KB (10 KB gzip).
+- Przeglądarka: wejście na `/u/tola?kategoria=zupy` pokazuje „Zupy: 32 przepisy” i 12 kart; chip „Ciasta” daje „Ciasta: 229 przepisów”, a „Pokaż kolejne” 24 karty i `?strona=2` w tym samym dokumencie. Żadnego żądania o `/u/…`; jedyne żądania poza zdjęciami i `/_next/static` to prefetch stron przepisów widocznych kart. Zdjęcia kart wczytane (12 z 12), konsola bez błędów.
+
+**Czego to nie dowodzi:** to podgląd, nie `zapiszprzepis.pl`; po buildzie `master` trzeba powtórzyć `curl -sI https://zapiszprzepis.pl/u/tola` i `pnpm smoke:prod`. Baza odpowiadała, więc przerwy bazy nie było: wynik pokazuje tylko, że plik nie potrzebuje Workera ani bazy. Ramki właściciela na podglądzie nie sprawdzano (logowanie kontem QA działa tylko lokalnie); sprawdzona lokalnie, wpis niżej. Brak nagłówków na plikach kategorii to sprawa #777, nie tego PR.
+
+### Profil `/u/{username}` jako plik: sprawdzenie lokalne (#783, 11:55–12:10 UTC)
+
+**Co:** czy profil po zmianie z #783 pokazuje wszystkie przepisy osoby, filtruje je w przeglądarce bez pytania serwera i czy skrypt builda zapisuje go jako plik.
+
+**Jak:** `pnpm dev` na gałęzi `feat/static-profile-pages` (na #777), prawdziwa baza (REST 200). Przeglądarka: desktop i 375 px, gość i konto QA (`/api/dev/login?as=full`). Eksport: `exportProfilePages` wywołane na lokalnym serwerze dla trzech profili z mapy i jednej nazwy bez profilu.
+
+**Wynik:**
+- `/u/tola`: 828 przepisów, 13 kategorii z licznikami, 12 kart. Chip „Zupy” zmienia adres na `?kategoria=zupy` i nagłówek na „Zupy: 32 przepisy” w tym samym dokumencie, bez żadnego żądania do serwera; „Pokaż kolejne” daje 24 karty i `?strona=2`, a pierwsza nowa karta ląduje 96 px pod górą okna; wstecz wraca do 12 kart.
+- Wejście wprost na `?kategoria=ciasta&strona=3` pokazuje 36 kart („Ciasta: 229 przepisów”), `canonical` wskazuje `/u/tola`. Nieznana kategoria jest pomijana, `?strona=99999` pokazuje całą listę.
+- Nazwa bez profilu: 404. Profil bez przepisów (`/u/uzytkownik-5`): 200 z `noindex`.
+- Ramka właściciela: jest na własnym profilu konta QA (przycisk 56 px, link do `/settings`), nie ma jej na cudzym profilu ani u gościa. Serca na kartach działają jak wcześniej (12 przycisków).
+- 375 px: bez przewijania w poziomie, chipy 48 px. Konsola bez błędów z tej strony.
+- Eksport: zapisane `tola`, `uzytkownik-3`, `uzytkownik-4`; nazwa bez profilu (404) pominięta. Plik Toli z serwera deweloperskiego ma 567 KB (79 KB gzip): 337 KB to dane kart, 143 KB to 816 linków w `<noscript>`.
+- `pnpm typecheck` i `pnpm test` (2799 testów) przechodzą.
+
+**Czego to nie dowodzi:** nie było pełnego `pnpm build` z eksportem (czyta cały katalog z Supabase), więc rozmiar pliku z builda produkcyjnego i podawanie go przez zasoby Cloudflare bez Workera potwierdza dopiero podgląd PR (wpis wyżej). Zachowanie przy niedostępnej bazie wynika z tego, że plik nie pyta serwera; nie było próby z wyłączoną bazą na produkcji.
+
 ## 2026-11-29
 
 ### Mapa strony jako plik na produkcji (#784, 22:09–22:31 UTC)
