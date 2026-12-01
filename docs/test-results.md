@@ -4,6 +4,77 @@ Dziennik pomiarów produkcji i prób rozwiązań. Nowe wpisy na górze, godziny 
 
 Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichymi minutami, bo błędy trwają dłużej niż samo obciążenie. Pomiary zrobione kilka minut po sobie nie są porównywalne.
 
+## 2026-11-29
+
+### Mapa strony jako plik na produkcji (#784, 22:09–22:31 UTC)
+
+**Co:** czy Supabase nadal blokuje API i czy po scaleniu #784 `/sitemap.xml` jest plikiem z przepisami.
+
+**Jak i wynik:**
+
+| Kiedy | Zapytanie | Wynik |
+| --- | --- | --- |
+| 22:09, przed scaleniem | REST `public_recipes` kluczem publicznym, `Prefer: count=exact` | 200, 932 przepisy (blokada zdjęta) |
+| 22:09 | `GET /sitemap.xml` | 200, `x-opennext: 1` (Worker), 952 adresy, 932 przepisy |
+| 22:09 | `/u/tola`, `/u/uzytkownik-3`, `/u/uzytkownik-4`; `/u/nieistnieje-xyz` | 200; 404 |
+| 22:09 | `GET /llms.txt` | 200, 932 przepisy |
+| 22:20 | `pnpm smoke:prod` (wersja `f12828e6` z 2026-11-28 23:04) | ✓ |
+| 22:23:52 | scalenie #784 (`822adf3`) | build `master` zakończony sukcesem o 22:30, wersja `c7237ee0` wdrożona 22:29:38 |
+| 22:29:44 | `HEAD /sitemap.xml` co 30 s | nagłówek `x-opennext` zniknął |
+| 22:30 | `GET /sitemap.xml` | 200, `application/xml`, bez `x-opennext`, z `ETag` i `CF-Cache-Status: HIT`; 952 adresy: 17 stałych, 932 przepisy, 3 profile; 932 `<lastmod>` |
+| 22:31 | `pnpm smoke:prod` na `c7237ee0` | ✓ (3 strony × 10 prób, 19 plików statycznych, 30 przepisów) |
+
+Błędy z 2026-11-24 (mapa bez przepisów, profile 500) ustąpiły same, gdy wróciła baza, jeszcze przed scaleniem. #784 zmienia to, co stanie się przy następnej przerwie bazy: mapa jest plikiem z builda i nie czyta bazy.
+
+**`lastmod`:** 902 z 932 przepisów ma datę 2026-11-09, 23 mają 2026-11-11, 6 ma 2026-11-10. To dzień przepisania adresów zdjęć na R2 (`--rewrite-db --apply`, wpis z 2026-11-09), które zmieniło `updated_at` prawie wszystkich wierszy. Data jest zgodna z bazą, ale nie mówi, kiedy zmieniła się treść przepisu.
+
+**Nie dowodzi:** że kontrola po wdrożeniu z crona zapisała `ok` dla `c7237ee0` (rekord `deploy-check/last.json` jest w R2, którego token projektu nie czyta; wiersz jest w Observability), ani że mapa przetrwa przerwę bazy na produkcji (sprawdzone tylko lokalnie na atrapie, wpis z 2026-11-24).
+
+## 2026-11-24
+
+### Kategorie jako pliki: sprawdzenie na kopii bazy, bez Workera (#739, PR #777)
+
+**Co:** czy strona kategorii z PR #777 działa jako sam plik, z filtrami i stronami w przeglądarce, zanim Supabase zostanie odblokowany (REST nadal 402).
+
+**Jak:** lokalna atrapa PostgREST podająca 932 przepisy z kopii bazy z 2026-11-12; `next build` i `scripts/export-recipe-files.mjs` z adresem atrapy; potem serwer, który podaje wyłącznie pliki (`public/**` i `/_next/static`), a na wszystko inne odpowiada 503 i to loguje. Przeglądarka: desktop i 375 px.
+
+**Wynik:**
+- Eksport: 932 z 932 przepisów i 13 z 13 kategorii zapisane w 28 s. `ciasta.html` ma 288 KB (32 KB gzip) przy 211 KB (18 KB gzip) dzisiejszej strony z Workera; zawiera 24 karty i 224 linki do pozostałych przepisów w `<noscript>`.
+- Z samego pliku: wejście z `?tag=kruche` pokazuje 48 przepisów, drugi chip zawęża do 2, „Wyczyść” wraca do 248, „Pokaż kolejne” daje 48 kart i adres `?strona=2`, wstecz i dalej przywracają poprzednie widoki. `?strona=99` pokazuje całą kategorię, nieznany tag jest pomijany. Bez błędów w konsoli poza zdjęciami, bez przewijania w poziomie przy 375 px.
+- Jedyne żądania, które wymagały Workera, to `/_next/image` (zdjęcia kart) i `favicon.ico`. Żadnego żądania o dane ani RSC.
+
+**Czego to nie dowodzi:** atrapa obsługuje tylko zapytania tej strony, więc nie sprawdza prawdziwego PostgREST ani RLS. Pliki podawał lokalny serwer, nie zasoby Cloudflare, więc po buildzie `master` trzeba potwierdzić brak wywołań Workera na produkcji. Zdjęcia kart nadal idą przez Workera (jak na każdej stronie), więc kategoria nie zależy od bazy, ale zdjęcia zależą od Workera. Przy wejściu z filtrem w adresie przez chwilę widać listę bez filtra, zanim wczyta się JS.
+
+### Mapa strony bez przepisów i profile z kodem 500 (00:40–01:00 UTC)
+
+**Co:** `https://zapiszprzepis.pl/sitemap.xml` wymienia 17 adresów (strona główna, 13 kategorii, 3 strony prawne) i ani jednego `/przepis/…`; 2026-11-06 miała 946. `/u/tola`, `/u/uzytkownik-3` i `/u/uzytkownik-4` odpowiadają gościowi 500. Zgłoszone ze skanu bez ciasteczek z 2026-11-21.
+
+**Jak i wynik (produkcja, 00:42 UTC):**
+
+| Zapytanie | Wynik |
+| --- | --- |
+| `GET /sitemap.xml` | 200, `x-opennext: 1` (odpowiada Worker), 17 `<loc>`, 0 z `/przepis/` |
+| `GET {supabase}/rest/v1/public_recipes?select=slug&limit=1` kluczem publicznym | 402, `exceed_cached_egress_quota, exceed_egress_quota, exceed_storage_size_quota` |
+| `GET /u/tola`, `/u/uzytkownik-3`, `/u/uzytkownik-4` | 500 |
+| `GET /u/nieistnieje-xyz` (nie ma takiego profilu) | 500, nie 404 |
+| `GET /llms.txt` | 200, same kategorie, 0 przepisów |
+| `GET /przepis/zapiekanka` (plik) | 200 |
+
+**Przyczyna:** jedna dla obu błędów, i nie jest nią żaden commit. Od 2026-11-11 REST Supabase odpowiada 402 (limit planu Free, blokada do 2026-11-28, wpis niżej). Trasa `src/app/sitemap.ts` czyta `public_recipes` przy każdym wejściu, a przy błędzie odczytu zwraca 200 z samymi stronami stałymi: stąd 17 adresów. Strona profilu rzuca błąd przy pierwszym zapytaniu (`[profile] Profile query failed`), także dla nazwy, której nie ma. Przepisy, `/szukaj` i strona główna działają, bo są plikami z builda `7af0f678` (2026-11-11 02:35). #732, #734 i okres #722–#749 nie mają z tym związku: #734 usunął z mapy jeden adres (`/szukaj`), a po #749 mapa nadal miała przepisy (wpis z 2026-11-09 liczy z niej tytuły).
+
+**Poprawka (ten PR):** build zapisuje odpowiedź trasy jako `public/sitemap.xml` i pada, gdy mapa wymienia mniej niż 90% przepisów; kontrola po wdrożeniu z crona czyta mapę i zgłasza błąd, gdy nie ma w niej przepisów (`docs/recipe-files.md`). Profile zostają na Workerze: osobne zgłoszenie.
+
+**Sprawdzenie lokalne:** `next dev` z `NEXT_PUBLIC_SUPABASE_URL` wskazującym na lokalną atrapę REST, która zna tylko odczyty listy z `public_recipes`. Atrapa podaje 905 przepisów: adresy `/przepis/…` z eksportu z 2026-10-30, które 2026-11-21 odpowiedziały 200. Daty są zmyślone (`created_at` co godzinę, co piąty wiersz ze zmienionym `last_modified`).
+
+| Stan atrapy | `/sitemap.xml` z trasy | `exportSitemap` + `sitemapShortfall('all', …, 905)` |
+| --- | --- | --- |
+| odpowiada | 200, 925 adresów: 17 stałych, 905 przepisów, 3 profile; 905 `<lastmod>` równych `last_modified` z atrapy | plik 169 624 B, 925 adresów; „ships” |
+| 402 na wszystko | 200, 17 adresów, 0 przepisów | bez pliku; `the sitemap lists only 0 of 905 recipes` (build pada) |
+
+Przy 402 `/u/tola` na lokalnym serwerze odpowiada 500 z `[profile] Profile query failed: Service for this project is restricted`, czyli tak jak produkcja. Plik `public/sitemap.xml` zostawiony przy działającym `next dev` daje 500 z komunikatem Next o konflikcie pliku i trasy.
+
+**Nie dowodzi:** że cały `pnpm build` przechodzi z nowym krokiem (nie uruchomiłem pełnego builda: laptop miał 13 GB wolnej pamięci przy pracującym zadaniu innej sesji; pierwszy pełny przebieg to build `master` po scaleniu), że Cloudflare poda plik `/sitemap.xml` przed Workerem (wynika z tego samego mechanizmu, co `/` i `/szukaj`, do sprawdzenia nagłówkiem `x-opennext` po wdrożeniu), ani że prawdziwe `last_modified` w bazie są sensowne: baza nie odpowiada też przez Management API (`select 1` kończy się 544, „connection timeout”, przy statusie projektu `ACTIVE_HEALTHY`), więc nie dało się ich odczytać. Poprawka trafi na produkcję dopiero z buildem, który wczyta listę przepisów, czyli po odblokowaniu Supabase.
+
 ## 2026-11-11
 
 ### Awaria: build przy zablokowanym Supabase usunął pliki przepisów (23:51–00:05 UTC)

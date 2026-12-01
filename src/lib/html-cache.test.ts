@@ -47,9 +47,9 @@ function setup(handle: (req: Request) => Promise<Response> = async () => html())
 const get = (url = RECIPE, headers: Record<string, string> = {}) => new Request(url, { headers })
 
 describe('what may be cached (guests only)', () => {
-  it('public paths: home, a recipe, a category; not .md, search, admin or the account', () => {
-    for (const p of ['/', '/przepis/sernik', '/przepisy/obiady']) expect(isPublicPath(p), p).toBe(true)
-    for (const p of ['/przepis/sernik.md', '/przepisy/obiady.md', '/szukaj', '/admin', '/ulubione', '/przepis/a/b', '/lab/przepis/x'])
+  it('public paths: home, a recipe, a category, the login form; not .md, search, admin or the account', () => {
+    for (const p of ['/', '/przepis/sernik', '/przepisy/obiady', '/login']) expect(isPublicPath(p), p).toBe(true)
+    for (const p of ['/przepis/sernik.md', '/przepisy/obiady.md', '/szukaj', '/admin', '/ulubione', '/przepis/a/b', '/lab/przepis/x', '/login/x', '/rejestracja'])
       expect(isPublicPath(p), p).toBe(false)
   })
 
@@ -70,6 +70,13 @@ describe('what may be cached (guests only)', () => {
     expect(isEdgeCacheable(get(`${RECIPE}?_rsc=abc`, { rsc: '1' }))).toBe(false)
     for (const name of ['next-router-state-tree', 'next-url', 'next-router-prefetch', 'next-router-segment-prefetch'])
       expect(isEdgeCacheable(get(RECIPE, { [name]: '1' })), name).toBe(false)
+  })
+
+  it('caches /login only without a query: a ?next= or ?error= page is one per address', () => {
+    expect(isEdgeCacheable(get('https://zapiszprzepis.pl/login'))).toBe(true)
+    expect(isEdgeCacheable(get('https://zapiszprzepis.pl/login?next=%2Fprzepis%2Fa'))).toBe(false)
+    expect(isEdgeCacheable(get('https://zapiszprzepis.pl/login', { cookie: 'sb-abc-auth-token=xyz' }))).toBe(false)
+    expect(isEdgeCacheable(get(`${RECIPE}?from=zupy`))).toBe(true)
   })
 
   it('keys each URL apart', () => {

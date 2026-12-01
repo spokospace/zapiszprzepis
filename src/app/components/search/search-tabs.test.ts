@@ -72,7 +72,8 @@ describe('blogTabCaption', () => {
 describe('BlogPanel', () => {
   it('leads a guest to login and back to this search — no blog request, no blog link', () => {
     const html = panel({ kind: 'idle' }, { isAuthenticated: false })
-    expect(html).toContain('href="/login?next=%2Fszukaj%3Fq%3Ddynia"')
+    // A plain /login for crawlers; the click carries this search (login-link.test.ts).
+    expect(html).toMatch(/<a href="\/login" rel="nofollow"[^>]*>Zaloguj się i szukaj na blogach<\/a>/)
     expect(html).toContain('Szukanie na blogach po zalogowaniu')
     expect(html).not.toContain('target="_blank"')
   })
