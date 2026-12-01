@@ -6,6 +6,27 @@ Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichy
 
 ## 2026-12-01
 
+### Po scaleniu #777: kategorie jako pliki na produkcji, podgląd #786 z nagłówkami (13:00–13:12 UTC)
+
+**Co:** czy po buildzie `master` z #777 (commit `4afd73a`, scalony 12:58 UTC) kategorie są na produkcji plikami i czy podgląd #786 po połączeniu z gałęzią #777 ma nagłówki bezpieczeństwa na plikach kategorii i profili.
+
+**Jak:** `curl -sD -` na `https://zapiszprzepis.pl` (wersja Workera `5a078860`, wdrożona 13:05:52 UTC) i na podglądzie #786 (wersja `47419edc`, commit `eda7b21`); `pnpm smoke:prod`.
+
+**Wynik:**
+
+| Zapytanie | Wynik |
+| --- | --- |
+| produkcja `GET /przepisy/zupy`, `/przepisy/ciasta?tag=kruche&strona=2` | 200, bez `x-opennext`, z `ETag` (plik), z CSP i HSTS |
+| produkcja `GET /przepisy/ciasta` | 288 KB, 32 KB gzip |
+| produkcja `GET /u/tola` | 200, `x-opennext: 1`: profil nadal z Workera, bo #786 nie jest scalony |
+| podgląd #786 `GET /u/tola`, `/u/uzytkownik-4`, `/przepisy/zupy` | 200, pliki, wszystkie z CSP, `X-Frame-Options` i HSTS |
+| podgląd #786 `GET /u/nie-ma-takiego-profilu` | 404 z Workera |
+
+- `pnpm smoke:prod` o 13:11 UTC: ✓ (3 strony × 10 prób, 19 plików statycznych, 30 przepisów).
+- Test `public-headers.test.ts` przy sześciu blokach w `public/_headers` przekraczał 5 s: wzorzec z `\s+` cofał się wykładniczo przez puste linie między blokami. Po zamianie na `[ \t]+` trwa poniżej 1 ms i nadal wykrywa `Cache-Control` w bloku przepisów i kategorii.
+
+**Czego to nie dowodzi:** filtrów kategorii na produkcji w przeglądarce nie sprawdzano w tym pomiarze (tylko nagłówki i rozmiar). Profile jako pliki są sprawdzone tylko na podglądzie.
+
 ### Profil jako plik na podglądzie PR #786 (12:12–12:20 UTC)
 
 **Co:** czy build Workers Builds z gałęzi `feat/static-profile-pages` (commit `a7beb10`) zapisał profile jako pliki i czy Cloudflare podaje je bez uruchamiania Workera.
