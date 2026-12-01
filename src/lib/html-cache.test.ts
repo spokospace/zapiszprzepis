@@ -47,9 +47,9 @@ function setup(handle: (req: Request) => Promise<Response> = async () => html())
 const get = (url = RECIPE, headers: Record<string, string> = {}) => new Request(url, { headers })
 
 describe('what may be cached (guests only)', () => {
-  it('public paths: home, a recipe, a category; not .md, search, admin or the account', () => {
-    for (const p of ['/', '/przepis/sernik', '/przepisy/obiady']) expect(isPublicPath(p), p).toBe(true)
-    for (const p of ['/przepis/sernik.md', '/przepisy/obiady.md', '/szukaj', '/admin', '/ulubione', '/przepis/a/b', '/lab/przepis/x'])
+  it('public paths: home, a recipe, a category, the login form; not .md, search, admin or the account', () => {
+    for (const p of ['/', '/przepis/sernik', '/przepisy/obiady', '/login']) expect(isPublicPath(p), p).toBe(true)
+    for (const p of ['/przepis/sernik.md', '/przepisy/obiady.md', '/szukaj', '/admin', '/ulubione', '/przepis/a/b', '/lab/przepis/x', '/login/x', '/rejestracja'])
       expect(isPublicPath(p), p).toBe(false)
   })
 

@@ -8,7 +8,7 @@ import { buttonClasses } from '@/app/components/ui/button'
 import { searchViaExa, type ExaResult } from '@/app/(authenticated)/recipes/search-via-exa-action'
 import { addRecipeFromUrl } from '@/app/(authenticated)/recipes/add-recipe-action'
 import { recipesNoun } from '@/app/components/app-menu-model'
-import { loginPath } from '@/lib/login-redirect'
+import { LoginLink } from '@/app/components/login-link'
 import { bindOrphans } from '@/lib/polish-typography'
 import { ADD_RECIPE_PATH, recipePath, searchPath } from '@/lib/routes'
 
@@ -189,9 +189,9 @@ export function BlogPanel({
         <p className="text-[17px] text-ink-soft">
           {bindOrphans(`Znajdziemy przepis „${q}” na polskich blogach kulinarnych.`)}
         </p>
-        <Link href={loginPath(searchPath(q))} className={`${buttonClasses('primary', 'lg')} w-full`}>
+        <LoginLink next={searchPath(q)} className={`${buttonClasses('primary', 'lg')} w-full`}>
           Zaloguj się i szukaj na blogach
-        </Link>
+        </LoginLink>
       </div>
     )
   }

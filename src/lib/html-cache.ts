@@ -25,8 +25,13 @@ const LOCK_SECONDS = 20
 
 import { hasAuthCookie } from '@/lib/auth-cookie'
 
-/** The home page, a recipe and a category list. `.md` alternates are routes of their own. */
-const PUBLIC_PATHS = [/^\/$/, /^\/przepis\/[^/]+$/, /^\/przepisy\/[^/]+$/]
+/**
+ * The home page, a recipe, a category list and the login form. `.md` alternates are routes of
+ * their own. /login shows a guest only what its address says (error, email, `next`), and a
+ * request with an auth cookie never reaches the cache, so the middleware still sends a signed-in
+ * reader on. Scanners ask for /login hundreds of times a day; uncached, each was a full render.
+ */
+const PUBLIC_PATHS = [/^\/$/, /^\/przepis\/[^/]+$/, /^\/przepisy\/[^/]+$/, /^\/login$/]
 
 const CACHED_AT = 'x-edge-cached-at'
 const ORIGINAL_CACHE_CONTROL = 'x-edge-original-cache-control'
