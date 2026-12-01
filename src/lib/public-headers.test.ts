@@ -12,7 +12,9 @@ describe('public/_headers', () => {
 
   it('leaves everything else, such as sw.js, on the revalidating default', () => {
     expect(rules.match(/^\//gm)).toHaveLength(6)
-    expect(rules).not.toMatch(/^\/przepisy?\/\*(?:\r?\n\s+.*)*Cache-Control/m)
+    // [ \t]+, not \s+: \s also matches the blank line between blocks, and the search then
+    // backtracks exponentially in the number of blocks (over 5 s with six).
+    expect(rules).not.toMatch(/^\/przepisy?\/\*(?:\r?\n[ \t]+.*)*Cache-Control/m)
   })
 
   it('gives recipe, category and profile files the headers the middleware gives a rendered page', () => {
