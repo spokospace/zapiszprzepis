@@ -4,6 +4,25 @@ Dziennik pomiarów produkcji i prób rozwiązań. Nowe wpisy na górze, godziny 
 
 Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichymi minutami, bo błędy trwają dłużej niż samo obciążenie. Pomiary zrobione kilka minut po sobie nie są porównywalne.
 
+## 2026-12-01
+
+### Profil `/u/{username}` jako plik: sprawdzenie lokalne (#783, 11:55–12:10 UTC)
+
+**Co:** czy profil po zmianie z #783 pokazuje wszystkie przepisy osoby, filtruje je w przeglądarce bez pytania serwera i czy skrypt builda zapisuje go jako plik.
+
+**Jak:** `pnpm dev` na gałęzi `feat/static-profile-pages` (na #777), prawdziwa baza (REST 200). Przeglądarka: desktop i 375 px, gość i konto QA (`/api/dev/login?as=full`). Eksport: `exportProfilePages` wywołane na lokalnym serwerze dla trzech profili z mapy i jednej nazwy bez profilu.
+
+**Wynik:**
+- `/u/tola`: 828 przepisów, 13 kategorii z licznikami, 12 kart. Chip „Zupy” zmienia adres na `?kategoria=zupy` i nagłówek na „Zupy: 32 przepisy” w tym samym dokumencie, bez żadnego żądania do serwera; „Pokaż kolejne” daje 24 karty i `?strona=2`, a pierwsza nowa karta ląduje 96 px pod górą okna; wstecz wraca do 12 kart.
+- Wejście wprost na `?kategoria=ciasta&strona=3` pokazuje 36 kart („Ciasta: 229 przepisów”), `canonical` wskazuje `/u/tola`. Nieznana kategoria jest pomijana, `?strona=99999` pokazuje całą listę.
+- Nazwa bez profilu: 404. Profil bez przepisów (`/u/uzytkownik-5`): 200 z `noindex`.
+- Ramka właściciela: jest na własnym profilu konta QA (przycisk 56 px, link do `/settings`), nie ma jej na cudzym profilu ani u gościa. Serca na kartach działają jak wcześniej (12 przycisków).
+- 375 px: bez przewijania w poziomie, chipy 48 px. Konsola bez błędów z tej strony.
+- Eksport: zapisane `tola`, `uzytkownik-3`, `uzytkownik-4`; nazwa bez profilu (404) pominięta. Plik Toli z serwera deweloperskiego ma 567 KB (79 KB gzip): 337 KB to dane kart, 143 KB to 816 linków w `<noscript>`.
+- `pnpm typecheck` i `pnpm test` (2799 testów) przechodzą.
+
+**Czego to nie dowodzi:** nie było pełnego `pnpm build` z eksportem (czyta cały katalog z Supabase), więc rozmiar pliku z builda produkcyjnego i podawanie go przez zasoby Cloudflare bez Workera trzeba potwierdzić na podglądzie PR albo po buildzie `master`. Zachowanie przy niedostępnej bazie wynika z tego, że plik nie pyta serwera; nie było próby z wyłączoną bazą na produkcji.
+
 ## 2026-11-29
 
 ### Mapa strony jako plik na produkcji (#784, 22:09–22:31 UTC)

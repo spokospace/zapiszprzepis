@@ -1,7 +1,8 @@
 // Runs after `next build`: opens recipes on the freshly built server and saves them in public/,
 // which OpenNext copies to the Worker's static assets. /przepis/{slug} then finds
 // przepis/{slug}.html and never starts the Worker. One recipe that fails stays on the Worker.
-// /sitemap.xml is saved the same way, so it lists the recipes this build read.
+// /sitemap.xml is saved the same way, so it lists the recipes this build read, and so are the
+// category lists and the public profiles /u/{username}.
 // recipe-files.json is a list of slugs, or "all" for every public recipe; [] serves every
 // recipe and /szukaj from the Worker again.
 //
@@ -97,18 +98,45 @@ export function recipeCategories(source = readFileSync('src/lib/recipe-categorie
  * with `data-category-page="{category}"`, so a wrong or error page is never saved. A
  * category that failed leaves no file, and the Worker answers as before.
  */
-export async function exportCategoryPages(categories, fetchPage, root = process.cwd()) {
-  const to = join(root, 'public/przepisy')
+export function exportCategoryPages(categories, fetchPage, root = process.cwd()) {
+  return exportMarkedPages(join(root, 'public/przepisy'), 'data-category-page', categories, fetchPage)
+}
+
+/**
+ * Saves `{name}.html` in `to` for each page that finished and carries `{marker}="{name}"`, after
+ * removing the files of an earlier build. Returns the names saved.
+ */
+async function exportMarkedPages(to, marker, names, fetchPage) {
   rmSync(to, { recursive: true, force: true })
   const saved = []
-  for (const category of categories) {
-    const page = await fetchPage(category).catch(() => null)
-    if (page?.status !== 200 || !page.html.includes(`data-category-page="${category}"`) || !page.html.includes('</html>')) continue
+  for (const name of names) {
+    const page = await fetchPage(name).catch(() => null)
+    if (page?.status !== 200 || !page.html.includes(`${marker}="${name}"`) || !page.html.includes('</html>')) continue
     mkdirSync(to, { recursive: true })
-    writeFileSync(join(to, `${category}.html`), page.html)
-    saved.push(category)
+    writeFileSync(join(to, `${name}.html`), page.html)
+    saved.push(name)
   }
   return saved
+}
+
+// The shape of a generated username (isUsernameShape in src/lib/public-profile.ts): safe in a file name.
+const USERNAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+/** The people with a public recipe, each once: the profiles the sitemap lists. */
+export function profileNames(rows) {
+  return [...new Set(rows.map((row) => row.author_username))].filter((name) => typeof name === 'string' && USERNAME_RE.test(name))
+}
+
+/**
+ * Public profiles hold every card of the person and filter `?kategoria=` / `?strona=` in the
+ * browser, and read the session there too, so one file serves every variant of the address and
+ * every reader (#783). Before that the page read the database on each visit: with Supabase
+ * restricted (402, from 2026-11-11) every profile answered 500. The page marks itself with
+ * `data-profile-page="{username}"`, so a wrong or error page is never saved. A profile that
+ * failed leaves no file, and the Worker answers as before.
+ */
+export function exportProfilePages(usernames, fetchPage, root = process.cwd()) {
+  return exportMarkedPages(join(root, 'public/u'), 'data-profile-page', usernames, fetchPage)
 }
 
 /** How many different recipe pages a sitemap lists. */
@@ -186,16 +214,17 @@ function supabase() {
   return { url: process.env.NEXT_PUBLIC_SUPABASE_URL, headers: { apikey: key, Authorization: `Bearer ${key}` } }
 }
 
-async function publicSlugs() {
+/** Every public recipe: its slug and the username of the person who added it. */
+async function publicRecipes() {
   const { url, headers } = supabase()
-  const slugs = []
+  const recipes = []
   for (;;) {
-    const query = `select=slug&order=id.asc&limit=${PAGE_SIZE}&offset=${slugs.length}`
+    const query = `select=slug,author_username&order=id.asc&limit=${PAGE_SIZE}&offset=${recipes.length}`
     const response = await fetch(`${url}/rest/v1/public_recipes?${query}`, { headers })
     if (!response.ok) throw new Error(`recipe list: ${response.status}`)
     const rows = await response.json()
-    slugs.push(...rows.map((row) => row.slug))
-    if (rows.length < PAGE_SIZE) return slugs
+    recipes.push(...rows)
+    if (rows.length < PAGE_SIZE) return recipes
   }
 }
 
@@ -218,10 +247,12 @@ async function waitForServer() {
 async function main() {
   const listed = JSON.parse(readFileSync('scripts/recipe-files.json', 'utf8'))
   const version = await contentVersion().catch(() => null)
-  const slugs = listed === 'all' ? await publicSlugs() : listed
+  // A short list of slugs (a pilot) reads no recipes, so it saves no profiles either.
+  const recipes = listed === 'all' ? await publicRecipes() : []
+  const slugs = listed === 'all' ? recipes.map((recipe) => recipe.slug) : listed
   const day = warsawDay()
   if (listed === 'all' && slugs.length === 0) throw new Error(exportShortfall(listed, 0, 0))
-  const { exported, home, sitemap } = slugs.length === 0 ? await clearFiles() : await exportFromServer(slugs)
+  const { exported, home, sitemap } = slugs.length === 0 ? await clearFiles() : await exportFromServer(slugs, profileNames(recipes))
   const shortfall =
     exportShortfall(listed, exported.length, slugs.length) ?? sitemapShortfall(listed, sitemap, new Set(slugs).size)
   if (shortfall) throw new Error(shortfall)
@@ -233,11 +264,12 @@ async function clearFiles() {
   await exportSearchPage(async () => null)
   await exportHomePage(async () => null)
   await exportCategoryPages([], async () => null)
+  await exportProfilePages([], async () => null)
   clearSitemap()
   return { exported: await exportRecipeFiles([]), home: false, sitemap: 0 }
 }
 
-async function exportFromServer(slugs) {
+async function exportFromServer(slugs, usernames) {
   // A build cache could bring back the last build's entries, with the old recipes in them.
   clearDataCache()
   clearSitemap()
@@ -255,6 +287,10 @@ async function exportFromServer(slugs) {
     const savedCategories = await exportCategoryPages(categories, (category) => open(`/przepisy/${category}`))
     const missed = categories.filter((category) => !savedCategories.includes(category))
     if (missed.length > 0) console.error(`[recipe-files] categories stay on the Worker: ${missed.join(', ')}`)
+    const savedProfiles = await exportProfilePages(usernames, (username) => open(`/u/${username}`))
+    const missedProfiles = usernames.filter((username) => !savedProfiles.includes(username))
+    if (missedProfiles.length > 0) console.error(`[recipe-files] profiles stay on the Worker: ${missedProfiles.join(', ')}`)
+    else console.log(`[recipe-files] ${savedProfiles.length} profiles saved`)
     const exported = await exportRecipeFiles(slugs, (slug) => open(`/przepis/${slug}`), { deadline: Date.now() + TIME_LIMIT_MS })
     // Last: the route's answer is the list as it is now, after every page above was read.
     const sitemap = await exportSitemap(() => open('/sitemap.xml'))

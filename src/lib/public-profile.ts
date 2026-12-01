@@ -1,16 +1,35 @@
 import { RECIPE_CATEGORIES, isRecipeCategory, type RecipeCategory } from '@/lib/recipe-categories'
-import { rowCategories, type CategoryMember } from '@/lib/category-membership'
+import { inCategory, rowCategories, type CategoryMember } from '@/lib/category-membership'
+import type { RecipeSource } from '@/lib/recipe-source'
 
 /** Recipes per "Pokaż kolejne" step on /u/{username} (E01-S14). */
 export const PROFILE_PAGE_SIZE = 12
 
 /**
- * ?strona beyond this is clamped. The list asks for page × 12 + 1 rows in one
- * request and PostgREST returns at most 1000, so 83 (997 rows) is the deepest
- * page that is never silently truncated. The biggest profile already has
- * hundreds of recipes, so a lower cap would hide its oldest ones.
+ * What a card on the profile shows, plus the categories the chips filter by. The page holds
+ * every card of the person, newest first, so `?kategoria=` and `?strona=` are applied in the
+ * browser and the build can save the page as one file (#783).
  */
-export const MAX_PROFILE_PAGE = Math.floor((1000 - 1) / PROFILE_PAGE_SIZE)
+export interface ProfileCard extends CategoryMember {
+  id: number
+  slug: string
+  title: string
+  image_url: string | null
+  /** The recipe's primary category: a card listed through `extra_categories` keeps its own. */
+  category: string
+  source_type: RecipeSource
+  source_url: string | null
+  source_author: string | null
+}
+
+/** The `public_recipes` columns of a ProfileCard. */
+export const PROFILE_CARD_COLUMNS =
+  'id, slug, title, image_url, category, extra_categories, source_type, source_url, source_author'
+
+/** The person's cards in one category (primary or extra, #689); null = all of them. */
+export function cardsInCategory<T extends CategoryMember>(cards: readonly T[], category: string | null): T[] {
+  return category ? cards.filter((card) => inCategory(card, category)) : [...cards]
+}
 
 /**
  * The shape the S18 username generator produces (lowercase ASCII words joined
@@ -23,11 +42,14 @@ export function isUsernameShape(raw: string): boolean {
   return raw.length <= 64 && USERNAME_RE.test(raw)
 }
 
-/** ?strona=N → an integer 1..MAX_PROFILE_PAGE; anything unparseable is page 1. */
-export function parseProfilePage(raw: unknown): number {
+/**
+ * ?strona=N → a page from 1 to the last page of `total` cards; anything unparseable is page 1.
+ * The whole list is already in the page, so the last page is the only limit.
+ */
+export function parseProfilePage(raw: unknown, total: number): number {
   if (typeof raw !== 'string' || !/^\d+$/.test(raw)) return 1
-  const page = Number(raw)
-  return page < 1 ? 1 : Math.min(page, MAX_PROFILE_PAGE)
+  const last = Math.max(1, Math.ceil(total / PROFILE_PAGE_SIZE))
+  return Math.min(Math.max(1, Number(raw)), last)
 }
 
 /** ?kategoria → a category the person actually has recipes in, else null (show all). */
@@ -103,12 +125,21 @@ export function profileCategoryHref(username: string, category: string | null): 
   return category ? `${profileBase(username)}?kategoria=${encodeURIComponent(category)}` : profileBase(username)
 }
 
-/** "Pokaż kolejne": the same list one page longer, scrolled to the first new card. */
-export function profileMoreHref(username: string, category: string | null, nextPage: number): string {
+/** The list of a category (null = all) opened to `page`; page 1 is the chip's own link. */
+export function profileListHref(username: string, category: string | null, page: number): string {
+  if (page <= 1) return profileCategoryHref(username, category)
   const params = new URLSearchParams()
   if (category) params.set('kategoria', category)
-  params.set('strona', String(nextPage))
-  return `${profileBase(username)}?${params.toString()}#wiecej`
+  params.set('strona', String(page))
+  return `${profileBase(username)}?${params.toString()}`
+}
+
+/** The card "Pokaż kolejne" lands on: the first one of the newest page. */
+export const PROFILE_MORE_ANCHOR = 'wiecej'
+
+/** "Pokaż kolejne": the same list one page longer, scrolled to the first new card. */
+export function profileMoreHref(username: string, category: string | null, nextPage: number): string {
+  return `${profileListHref(username, category, nextPage)}#${PROFILE_MORE_ANCHOR}`
 }
 
 /** The owner block shows only to the signed-in owner of this profile. */

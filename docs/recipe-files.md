@@ -38,6 +38,17 @@ Build z deploy hooka nikt nie ogląda, a GitHub Actions nie ma minut. Dlatego cr
 
 Każda kategoria jest zapisywana jako `public/przepisy/{kategoria}.html` (#739). Strona zawiera wszystkie karty kategorii (największa, ciasta, ok. 250), a `?tag=` i `?strona=` filtruje przeglądarka, więc jeden plik odpowiada na każdy wariant adresu i Worker się nie uruchamia. Serwer i plik pokazują pierwszą stronę bez filtra; po wczytaniu JS lista przełącza się na adres. Bez JS link chipa otwiera listę bez filtra. Kategoria, która się nie wyeksportuje, zostaje na Workerze (log: `categories stay on the Worker`); nie wpływa to na próg 90% przepisów. Listę kategorii skrypt czyta z `RECIPE_CATEGORIES` w `src/lib/recipe-categories.ts`.
 
+## Profile jako pliki
+
+Profil `/u/{username}` każdej osoby, która ma publiczny przepis, jest zapisywany jako `public/u/{username}.html` (#783). Strona zawiera karty wszystkich przepisów tej osoby (największy profil: 828), a `?kategoria=` i `?strona=` filtruje przeglądarka, więc jeden plik odpowiada na każdy wariant adresu, Worker się nie uruchamia i profil działa, gdy baza nie odpowiada. Wcześniej strona czytała bazę przy każdym wejściu: od 2026-11-11, przy zablokowanym Supabase (402), każdy profil odpowiadał 500.
+
+- Ramka „Tak widzą Twój profil inni” z linkiem do ustawień pojawia się w przeglądarce, po odczytaniu sesji (`ProfileOwnerBox`), więc plik jest taki sam dla wszystkich.
+- Serwer i plik pokazują pierwsze 12 przepisów bez filtra; po wczytaniu JS lista przełącza się na adres. Bez JS link chipa otwiera listę bez filtra, a pozostałe przepisy są zwykłymi linkami w `<noscript>`.
+- Zmiana nazwy albo obrazka w ustawieniach jest widoczna na profilu po następnym buildzie (zwykle 10-15 minut), jak podpis „Dodane przez” na przepisach.
+- Listę profili skrypt bierze z tego samego odczytu co listę przepisów (`author_username`), więc przy krótkiej liście slugów w `scripts/recipe-files.json` profile zostają na Workerze. Profil, który się nie wyeksportuje, też (log: `profiles stay on the Worker`); nie wpływa to na próg 90% przepisów.
+- Na Workerze zostają: profil bez publicznych przepisów (nie ma go w mapie, ma `noindex`), profil założony po ostatnim buildzie i nazwa bez profilu (404). Te adresy nadal odpowiadają 500, gdy baza nie odpowiada.
+- Pliki dostają nagłówki bezpieczeństwa z `public/_headers` (`/u/*`), bo middleware Workera ich nie widzi.
+
 ## Mapa strony jako plik
 
 `/sitemap.xml` jest zapisywana podczas builda jako `public/sitemap.xml`: skrypt pobiera odpowiedź trasy `src/app/sitemap.ts` z właśnie zbudowanego serwera, po wszystkich przepisach. Mapa wymienia więc przepisy z chwili builda, razem z `lastmod`, i nie zależy od tego, czy baza odpowiada w chwili, gdy pyta robot. Odświeża się z plikami przepisów (ten sam cron i deploy hook).
@@ -47,7 +58,7 @@ Każda kategoria jest zapisywana jako `public/przepisy/{kategoria}.html` (#739).
 - Kontrola po wdrożeniu (wyżej) i `pnpm smoke:prod` kończą się błędem, gdy mapa nie wymienia przepisów.
 - Plik zostawiony w `public/` przez wcześniejszy lokalny build skrypt usuwa przed startem serwera. W `pnpm dev` taki plik daje 500 na `/sitemap.xml` (Next zgłasza konflikt pliku i trasy): usuń `public/sitemap.xml`.
 
-Nadal czytają bazę przy każdym wejściu i nie działają, gdy baza nie odpowiada: profile `/u/{username}`, kategorie, `/llms.txt` (zostają same kategorie) i wersje `.md`.
+Nadal czytają bazę przy każdym wejściu i nie działają, gdy baza nie odpowiada: `/llms.txt` (zostają same kategorie), wersje `.md` i profile bez pliku (wyżej).
 
 ## Pilne zdjęcie jednej strony
 
@@ -66,7 +77,7 @@ Dla sprawy prawnej albo danych, które nie mogą czekać na build. Sprawdzone 20
 
 Reguła nie sięga do pamięci telefonu: kto otworzył przepis wcześniej, może mieć kopię w service workerze i zobaczy ją offline. Nie usuwa też zdjęć z magazynu.
 
-Reguła nie usuwa też karty przepisu z listy kategorii: plik `public/przepisy/{kategoria}.html` ma tytuł, zdjęcie, źródło i autora każdego przepisu kategorii, aż build z kroku 5 go podmieni. Sprawdzenie z kroku 4 dotyczy tylko adresu przepisu, nie karty. Reguła na adres kategorii ukryłaby całą kategorię, więc nie jest celowanym rozwiązaniem; kartę usuwa dopiero build.
+Reguła nie usuwa też karty przepisu z listy kategorii: plik `public/przepisy/{kategoria}.html` ma tytuł, zdjęcie, źródło i autora każdego przepisu kategorii, aż build z kroku 5 go podmieni. Sprawdzenie z kroku 4 dotyczy tylko adresu przepisu, nie karty. Reguła na adres kategorii ukryłaby całą kategorię, więc nie jest celowanym rozwiązaniem; kartę usuwa dopiero build. To samo dotyczy profilu osoby, która dodała przepis (`public/u/{username}.html`).
 
 Plik zniknie też bez reguły, po buildzie. Reguła skraca czas z kilkunastu minut do chwili jej zapisania.
 

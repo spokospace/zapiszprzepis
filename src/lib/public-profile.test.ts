@@ -1,8 +1,8 @@
 import { describe, it, expect } from 'vitest'
 import {
-  MAX_PROFILE_PAGE,
   PROFILE_EMPTY_TEXT,
   PROFILE_PAGE_SIZE,
+  cardsInCategory,
   categoryCounts,
   isProfileOwner,
   isUsernameShape,
@@ -12,6 +12,7 @@ import {
   parseProfilePage,
   profileCategoryHref,
   profileCountLine,
+  profileListHref,
   profileMoreHref,
   profileRobots,
 } from './public-profile'
@@ -32,24 +33,43 @@ describe('isUsernameShape', () => {
 
 describe('parseProfilePage', () => {
   it('parses a positive integer', () => {
-    expect(parseProfilePage('3')).toBe(3)
+    expect(parseProfilePage('3', 100)).toBe(3)
   })
 
   it('falls back to 1 for missing or garbage values', () => {
-    for (const raw of [undefined, '', '0', '-2', '2.5', 'abc', ['2']]) {
-      expect(parseProfilePage(raw)).toBe(1)
+    for (const raw of [undefined, null, '', '0', '-2', '2.5', 'abc', ['2']]) {
+      expect(parseProfilePage(raw, 100)).toBe(1)
     }
   })
 
-  it('clamps huge pages', () => {
-    expect(parseProfilePage('9999')).toBe(MAX_PROFILE_PAGE)
+  it('stops at the last page of the list, however long the list is', () => {
+    expect(parseProfilePage('9999', 25)).toBe(3)
+    expect(parseProfilePage('3', 24)).toBe(2)
+    expect(parseProfilePage('9'.repeat(400), 25)).toBe(3)
+    // The whole list is in the page, so the old 1000-row limit of one request is gone.
+    expect(parseProfilePage('100', 100 * PROFILE_PAGE_SIZE)).toBe(100)
   })
 
-  it('caps at the deepest page one PostgREST response (1000 rows) can fill, plus the look-ahead row', () => {
-    expect(MAX_PROFILE_PAGE * PROFILE_PAGE_SIZE + 1).toBeLessThanOrEqual(1000)
-    expect((MAX_PROFILE_PAGE + 1) * PROFILE_PAGE_SIZE + 1).toBeGreaterThan(1000)
-    // The biggest profile (~670 recipes) must be reachable to its last card.
-    expect(MAX_PROFILE_PAGE * PROFILE_PAGE_SIZE).toBeGreaterThan(670)
+  it('is page 1 for an empty list', () => {
+    expect(parseProfilePage('2', 0)).toBe(1)
+  })
+})
+
+describe('cardsInCategory', () => {
+  const cards = [
+    { id: 1, category: 'zupy', extra_categories: null },
+    { id: 2, category: 'obiady', extra_categories: ['zupy'] },
+    { id: 3, category: 'ciasta' },
+  ]
+
+  it('keeps the order and returns every card without a category', () => {
+    expect(cardsInCategory(cards, null).map((c) => c.id)).toEqual([1, 2, 3])
+  })
+
+  it('lists a recipe in its primary and in each extra category (#689)', () => {
+    expect(cardsInCategory(cards, 'zupy').map((c) => c.id)).toEqual([1, 2])
+    expect(cardsInCategory(cards, 'ciasta').map((c) => c.id)).toEqual([3])
+    expect(cardsInCategory(cards, 'napoje')).toEqual([])
   })
 })
 
@@ -129,6 +149,13 @@ describe('profile links', () => {
   it('builds the category chip links', () => {
     expect(profileCategoryHref('tola', null)).toBe('/u/tola')
     expect(profileCategoryHref('tola', 'ciasta')).toBe('/u/tola?kategoria=ciasta')
+  })
+
+  it('builds the address of a longer list, and the bare chip link for page 1', () => {
+    expect(profileListHref('tola', null, 1)).toBe('/u/tola')
+    expect(profileListHref('tola', 'obiady', 1)).toBe('/u/tola?kategoria=obiady')
+    expect(profileListHref('tola', null, 2)).toBe('/u/tola?strona=2')
+    expect(profileListHref('tola', 'obiady', 3)).toBe('/u/tola?kategoria=obiady&strona=3')
   })
 
   it('builds "Pokaż kolejne" keeping the category and jumping to the new cards', () => {
