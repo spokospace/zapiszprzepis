@@ -24,7 +24,6 @@ import { DishVersionsBar } from './_components/dish-versions-bar'
 import { DishVersions } from './_components/dish-versions'
 import { RECIPE_MAIN, RECIPE_TOP_ROW } from './_components/recipe-split'
 import type { DishVersionRow } from '@/lib/dish-versions'
-import { loginPath } from '@/lib/login-redirect'
 import { loadCategoryContext } from './category-context'
 import { formatSource } from '@/lib/recipe-source'
 import { PostSiblings, type PostSibling } from './_components/post-siblings'
@@ -186,7 +185,7 @@ export default async function RecipeDetailPage({ params }: { params: Promise<{ s
           {/* The photos are in the header now (RecipePhotos): the thumbnails for a signed-in
               reader, nothing for a guest (decision Q3). */}
           {/* A guest gets a locked teaser with the count only (E01-S07). */}
-          {galleryCount > 1 && <GuestGallery count={galleryCount} loginHref={loginPath(recipePath(typedRecipe.slug))} />}
+          {galleryCount > 1 && <GuestGallery count={galleryCount} loginNext={recipePath(typedRecipe.slug)} />}
         </PrivateRecipeChecklists>
 
         {/* The end of the recipe (handoff C3, items 12–13): Poprzedni / Następny, then

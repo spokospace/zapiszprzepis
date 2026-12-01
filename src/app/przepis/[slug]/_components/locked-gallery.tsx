@@ -1,5 +1,5 @@
-import Link from 'next/link'
 import { Lock } from 'lucide-react'
+import { LoginLink } from '@/app/components/login-link'
 import { buttonClasses } from '@/app/components/ui/button'
 import { photosLabel } from '@/lib/recipe-meta'
 
@@ -8,7 +8,7 @@ import { photosLabel } from '@/lib/recipe-meta'
  * and "Zaloguj się" that returns here. The photos themselves are a login perk
  * (decision Q3): only their count is public.
  */
-export function LockedGallery({ count, loginHref }: { count: number; loginHref: string }) {
+export function LockedGallery({ count, loginNext }: { count: number; loginNext: string }) {
   return (
     <section aria-labelledby="gallery-heading" className="mb-12">
       <h2 id="gallery-heading" className="mb-4 text-[24px] font-bold text-ink">
@@ -23,9 +23,9 @@ export function LockedGallery({ count, loginHref }: { count: number; loginHref: 
         <p className="mt-2.5 mb-3 text-[18px] leading-[1.45] text-ink">
           Galeria {photosLabel(count)} jest dostępna po zalogowaniu.
         </p>
-        <Link href={loginHref} className={buttonClasses('dark', 'md')}>
+        <LoginLink next={loginNext} className={buttonClasses('dark', 'md')}>
           Zaloguj się
-        </Link>
+        </LoginLink>
       </div>
     </section>
   )

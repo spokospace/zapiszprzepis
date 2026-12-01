@@ -25,8 +25,15 @@ const LOCK_SECONDS = 20
 
 import { hasAuthCookie } from '@/lib/auth-cookie'
 
-/** The home page, a recipe and a category list. `.md` alternates are routes of their own. */
-const PUBLIC_PATHS = [/^\/$/, /^\/przepis\/[^/]+$/, /^\/przepisy\/[^/]+$/]
+/**
+ * The home page, a recipe, a category list and the login form. `.md` alternates are routes of
+ * their own. A request with an auth cookie skips the cache, so the middleware still sends a
+ * signed-in reader on from /login.
+ */
+const PUBLIC_PATHS = [/^\/$/, /^\/przepis\/[^/]+$/, /^\/przepisy\/[^/]+$/, /^\/login$/]
+
+/** /login with a query (error, email, `next`) is a page per address that nobody else asks for. */
+const NO_QUERY_PATHS = new Set(['/login'])
 
 const CACHED_AT = 'x-edge-cached-at'
 const ORIGINAL_CACHE_CONTROL = 'x-edge-original-cache-control'
@@ -55,7 +62,9 @@ const ROUTER_HEADERS = ['rsc', 'next-router-state-tree', 'next-url', 'next-route
 export function isEdgeCacheable(request: Request): boolean {
   if (request.method !== 'GET' || request.headers.has('range')) return false
   if (ROUTER_HEADERS.some((name) => request.headers.has(name))) return false
-  return isPublicPath(new URL(request.url).pathname) && isGuestRequest(request)
+  const { pathname, search } = new URL(request.url)
+  if (search && NO_QUERY_PATHS.has(pathname)) return false
+  return isPublicPath(pathname) && isGuestRequest(request)
 }
 
 /**
