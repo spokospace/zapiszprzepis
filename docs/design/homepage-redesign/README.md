@@ -1,82 +1,82 @@
-# Redesign strony głównej — brief i mockup
+# Homepage redesign — brief and mockup
 
-Kontekst dla sesji agentów pracujących nad redesignem strony głównej zapiszprzepis.pl.
-Mockup koncepcyjny: [`mockup.html`](./mockup.html) — jeden plik, otwiera się lokalnie
-w przeglądarce, działa na przykładowych danych (zdjęcia przeskalowane do 560 px,
-żeby plik nie ważył 5 MB). Mockup jest kierunkiem wizualnym, nie kodem do przepisania 1:1.
+Context for agent sessions working on the zapiszprzepis.pl homepage redesign.
+Concept mockup: [`mockup.html`](./mockup.html) — a single file, opens locally in a
+browser, runs on sample data (images downscaled to 560 px so the file is not 5 MB).
+The mockup is a visual direction, not code to copy 1:1.
 
-## Punkt wyjścia
+## Starting point
 
-Serwis jest głównie dla starszych osób. Duży tekst, duże cele dotykowe i jawne
-etykiety są ważniejsze niż minimalizm. Produkcyjnych wzorców UX nie „modernizować"
-kosztem czytelności. Audyt produkcji (2026-12-12): strona czysta i czytelna, ale
-sterylna — białe hero bez zdjęcia w pierwszym ekranie, pasek kategorii ucinał
-„Napoje" do „Nap…" pod gradientem przycisku „Więcej", kolory akcji niespójne
-(pomarańcz na głównej, granat na stronie przepisu), karty bez metadanych,
-CTA i stopka wyglądające na niedokończone.
+The audience is mainly older users. Large text, large touch targets and explicit
+labels matter more than minimalism. Do not "modernize" production UX patterns at
+the cost of readability. Production audit (2026-12-12): the site is clean and
+readable but sterile — a white hero with no photo in the first viewport, the
+category bar truncated "Napoje" to "Nap…" under the "Więcej" button gradient,
+action colors inconsistent (orange on the homepage, navy on the recipe page),
+cards without metadata, CTA and footer looking unfinished.
 
-## Decyzje właściciela (wiążące)
+## Owner decisions (binding)
 
-- **Font bezszeryfowy.** Editorialowy serif (Fraunces) odrzucony — „nie wygląda
-  za dobrze". Mockup używa Manrope 700/800 w nagłówkach i Intera w tekście;
-  to propozycja, nie zatwierdzony wybór.
-- **Logo bez zmian:** prawdziwa ikonka `public/logo-icon.svg` + dwuwyrazowy
-  wordmark „Zapisz Przepis" („Zapisz" granatowe, „Przepis" pomarańczowe).
-  Starego letteringu (`logo.svg`, `logo-lettering.svg`) nie przywracać.
-- **Kategorie na stronie głównej z ikonkami** jak obecnie (Lucide, pomarańczowe),
-  nie ze zdjęciami. Zdjęcia kategorii co najwyżej jako OG images podstron kategorii.
-- **Zdjęcia bez border radius** — ostre narożniki, prostokątne karty z cienkim
-  obramowaniem. Przyciski/wyszukiwarka/panele: umiarkowane promienie, profesjonalnie.
-- **Płaskie tła.** Bez dekoracyjnych gradientów, blobów i poświat („ai slop").
-  Hero: jednolite ciepłe tło `#FFF7ED`; CTA: jednolity granat `#172033`, bez radius.
-- **Copy neutralne:** przepisy to też ciasta i desery — nie zawężać do
-  gotowania/garnka/obiadu. „Przygotowuj", nie „gotuj" (poza produkcyjną etykietą
-  „Zacznij gotować" na stronie przepisu). Fraza „zbieraj ulubione" brzmi źle
-  (kalka z angielskiego) — nagłówek CTA: „Twoje przepisy z internetu, w jednym miejscu".
-- **Tekst nie na zdjęciach.** Tytuł Przepisu dnia pod fotografią, na jednolitym
-  panelu; na mniejszym ekranie karta Przepisu dnia full width, bez bocznych paddingów.
-- **Stopka zwarta** na mobile i tablecie (tablet: logo+opis na całą szerokość,
-  pod nim 3 kolumny linków w jednym rzędzie).
+- **Sans-serif font.** An editorial serif (Fraunces) was rejected — "doesn't look
+  good". The mockup uses Manrope 700/800 for headings and Inter for text;
+  that is a proposal, not an approved choice.
+- **Logo unchanged:** the real `public/logo-icon.svg` icon + two-word
+  "Zapisz Przepis" wordmark ("Zapisz" navy, "Przepis" orange).
+  Do not restore the old lettering (`logo.svg`, `logo-lettering.svg`).
+- **Homepage categories with icons** as today (Lucide, orange), not photos.
+  Category photos at most as OG images for category pages.
+- **Photos with no border radius** — sharp corners, rectangular cards with a thin
+  border. Buttons/search/panels: moderate radii, professional.
+- **Flat backgrounds.** No decorative gradients, blobs or glows ("ai slop").
+  Hero: flat warm `#FFF7ED`; CTA: flat navy `#172033`, no radius.
+- **Neutral copy:** recipes include cakes and desserts — do not narrow copy to
+  cooking/pots/dinners. "Przygotowuj", not "gotuj" (except the production
+  "Zacznij gotować" label on the recipe page). "Zbieraj ulubione" sounds wrong
+  (an English calque) — CTA heading: "Twoje przepisy z internetu, w jednym miejscu".
+- **No text over photos.** Recipe of the Day title below the photo, on a solid
+  panel; on smaller screens the card is full width, no side padding.
+- **Compact footer** on mobile and tablet (tablet: logo+description full width,
+  then 3 link columns in one row).
 
-## Czego nie ruszać (produkcyjne wzorce, działają dobrze)
+## Do not change (production patterns that work)
 
-- **Wyszukiwarka hero** jak na produkcji (`home-search.tsx`, `popular-searches.tsx`):
-  widoczna etykieta „Czego szukasz?", wysokie pigułkowe pole z tekstowym przyciskiem
-  „Szukaj", duży przycisk „Powiedz, czego szukasz", „Nie wiesz, co wpisać? Kliknij:"
-  z popularnymi frazami. Hierarchia: „Szukaj" najmocniejsze (pomarańcz), przycisk
-  głosowy granatowy, popularne frazy jako spokojne tagi, nie buttony — chipy
-  rozpraszały przy szukaniu głosowym.
-- **Pasek kategorii w navbarze** na desktopie (szybka nawigacja, widoczna zamiast
-  ukrytej w menu), ale przyciski „Więcej ›"/„‹ Wstecz" poza obszarem przewijania,
-  bez gradientu nad tekstem — żadna nazwa nie może być ucięta.
-- **Drawer menu** jak na produkcji (`app-menu.tsx`): przycisk ikona + podpis „Menu",
-  panel pełnoekranowy na telefonie / 460 px od `sm`, płaskie wiersze min. 56 px,
-  sekcja gościa, wszystkie 13 kategorii w siatce 2 kolumn.
-- **Strona przepisu trzyma się produkcji** (nie przeprojektowywać): wiersz
-  „← Kategoria · N z M" + breadcrumb, zdjęcie 4:3 ze znacznikiem źródła
-  i miniaturkami obok tytułu/autora/opisu/metadanych („Łącznie", „Wychodzi"),
-  przyciski „Zacznij gotować" + „Zapisz", ciche „Drukuj"/„Udostępnij", karta innych
-  wersji, składniki w jasnym panelu z grupami i ilościami po prawej, przygotowanie
-  z paskiem postępu i odhaczanymi numerami kroków, inne wersje dania z porównaniem
-  składników, tagi, „Podobne". Przepis ma własną stronę z adresem, nigdy modal.
+- **Hero search** as in production (`home-search.tsx`, `popular-searches.tsx`):
+  visible "Czego szukasz?" label, tall pill field with a text "Szukaj" button,
+  large "Powiedz, czego szukasz" button, "Nie wiesz, co wpisać? Kliknij:" with
+  popular phrases. Hierarchy: "Szukaj" strongest (orange), voice button navy,
+  popular phrases as calm tags, not buttons — chips were distracting next to
+  voice search.
+- **Category bar in the navbar** on desktop (fast navigation, visible instead of
+  hidden in a menu), but "Więcej ›"/"‹ Wstecz" buttons outside the scroll area,
+  no gradient over text — no name may be truncated.
+- **Menu drawer** as in production (`app-menu.tsx`): icon + "Menu" label button,
+  full-screen panel on phones / 460 px from `sm`, flat rows min. 56 px,
+  guest section, all 13 categories in a 2-column grid.
+- **Recipe page stays close to production** (do not redesign it): the
+  "← Category · N of M" row + breadcrumb, 4:3 photo with source badge and
+  thumbnails next to title/author/description/metadata ("Łącznie", "Wychodzi"),
+  "Zacznij gotować" + "Zapisz" buttons, quiet "Drukuj"/"Udostępnij", other-versions
+  card, ingredients in a light panel with groups and amounts on the right,
+  preparation with a progress bar and tickable step numbers, other versions of
+  the dish with ingredient comparison, tags, "Podobne". A recipe is its own page
+  with a URL, never a modal.
 
-## Zakres redesignu strony głównej (z mockupu)
+## Homepage redesign scope (from the mockup)
 
-1. Ciepłe hero z Przepisem dnia w pierwszym ekranie + produkcyjna wyszukiwarka.
-2. Pasek cech pod hero — pełnoszeroki, ale dyskretny i mały (sekcja głównie pod SEO).
-3. Kafelki kategorii z ikonkami (9 dla gościa, jak obecnie).
-4. Sekcja „Na dziś" (Śniadanie/Obiad/Deser) i „Ostatnio dodane" — karty przepisów
-   z metadanymi (czas, porcje, zapisy), sercem i znacznikiem źródła.
-5. „Jak zapisać przepis w trzech krokach" na jednolitym ciepłym tle.
-6. CTA „Twoje przepisy z internetu, w jednym miejscu" — płaski granat, przykładowe
-   karty w układzie wachlarza.
-7. Rozbudowana, ale zwarta stopka (Kategorie / Pomoc / Konto + pasek prawny).
-8. Poprawka copy na produkcji: usunąć „Zapisuj przepisy z linku i zbieraj ulubione".
+1. Warm hero with Recipe of the Day in the first viewport + production search.
+2. Feature strip under the hero — full width but discreet and small (mainly for SEO).
+3. Category tiles with icons (9 for guests, as today).
+4. "Na dziś" (Śniadanie/Obiad/Deser) and "Ostatnio dodane" — recipe cards with
+   metadata (time, servings, saves), heart and source badge.
+5. "Jak zapisać przepis w trzech krokach" on a flat warm background.
+6. CTA "Twoje przepisy z internetu, w jednym miejscu" — flat navy, sample cards
+   in a fan layout.
+7. Expanded but compact footer (Kategorie / Pomoc / Konto + legal bar).
+8. Production copy fix: remove "Zapisuj przepisy z linku i zbieraj ulubione".
 
-## Kryteria akceptacji
+## Acceptance criteria
 
-- Brak regresji SEO i wydajności; wyszukiwarka głosowa i obecne trasy kategorii działają.
-- Widok gościa i zalogowanego; responsywność 360/390/768/1024/1280/1920 px bez overflow.
-- Czytelność dla seniorów zachowana: duży tekst, duże cele dotykowe, jawne etykiety.
-- Mockup jako kierunek wizualny, nie do przepisania 1:1; przy wątpliwościach
-  trzymać się produkcji.
+- No SEO or performance regressions; voice search and current category routes work.
+- Guest and signed-in views; responsive at 360/390/768/1024/1280/1920 px, no overflow.
+- Readability for older users preserved: large text, large touch targets, explicit labels.
+- Mockup as visual direction, not 1:1; when in doubt, stay close to production.
