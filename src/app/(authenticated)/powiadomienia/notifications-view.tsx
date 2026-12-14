@@ -9,8 +9,14 @@ import { dismissShare, dismissAllFailedShares } from '@/app/(authenticated)/reci
 import { Button } from '@/app/components/ui/button'
 import { isHttpUrl, notificationTime } from '@/lib/share-error'
 import type { InProgressItem, NotificationsResult, ProblemItem, ReadyItem } from '@/lib/notifications'
-import { IN_PROGRESS_POLL_MAX, IN_PROGRESS_POLL_MS, finishedMessage } from '@/lib/notifications-poll'
-import { clearReadShares, openReadyShare } from './actions'
+import {
+  IN_PROGRESS_POLL_MAX,
+  IN_PROGRESS_POLL_MS,
+  finishedMessage,
+  inProgressSignature,
+  pollNeedsRefresh,
+} from '@/lib/notifications-poll'
+import { clearReadShares, openReadyShare, pollInProgress } from './actions'
 
 type Busy = { id: number | 'all' | 'read'; kind: 'retry' | 'dismiss' } | null
 
@@ -42,15 +48,30 @@ export function NotificationsView({ result }: { result: NotificationsResult }) {
   }, [pending])
 
   // "W trakcie" turns into "Przepis gotowy" on its own (handoff 5): while a card is
-  // in progress, re-read the list every 10 s on a visible tab, for about 5 minutes.
+  // in progress, ask every 10 s on a visible tab, for about 5 minutes, whether the
+  // set changed (one narrow query, #668), and refresh the whole page only then.
   const inProgressKey = result.status === 'ok' ? result.inProgress.map((i) => i.id).join(',') : ''
+  // What the page shows now; read by the poll, which outlives a slow-only change.
+  const signature = useRef('')
+  useEffect(() => {
+    signature.current = result.status === 'ok' ? inProgressSignature(result.inProgress) : ''
+  }, [result])
   useEffect(() => {
     if (!inProgressKey) return
     let polls = 0
+    let inFlight = false
     const timer = setInterval(() => {
-      if (document.visibilityState !== 'visible') return
+      if (document.visibilityState !== 'visible' || inFlight) return
       if (++polls > IN_PROGRESS_POLL_MAX) return clearInterval(timer)
-      router.refresh()
+      inFlight = true
+      pollInProgress()
+        .then((poll) => {
+          if (pollNeedsRefresh(signature.current, poll)) router.refresh()
+        })
+        .catch(() => {})
+        .finally(() => {
+          inFlight = false
+        })
     }, IN_PROGRESS_POLL_MS)
     return () => clearInterval(timer)
   }, [inProgressKey, router])

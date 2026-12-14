@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { getFailedShares } from '@/lib/failed-shares'
-import { getNotifications } from '@/lib/notifications'
+import { getInProgress, getNotifications } from '@/lib/notifications'
 import { REASON_BLOCKED } from '@/lib/share-error'
 
 vi.mock('server-only', () => ({}))
@@ -158,5 +158,38 @@ describe('getNotifications', () => {
     const result = await getNotifications(client, USER, NOW)
     expect(result.status === 'ok' && result.ready).toEqual([])
     expect(result.status === 'ok' && result.problems).toHaveLength(1)
+  })
+})
+
+describe('getInProgress', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('reads only the user’s pending shares in one query, with the page’s rules (dedup, stale, slow)', async () => {
+    const { client, queries } = makeSupabase(() =>
+      ok([
+        { id: 8, shared_url: 'https://fresh.pl/d', created_at: '2026-10-17T11:58:00Z', updated_at: '2026-10-17T11:58:00Z' },
+        { id: 6, shared_url: 'https://fresh.pl/d', created_at: '2026-10-17T11:57:00Z', updated_at: '2026-10-17T11:57:00Z' },
+        { id: 7, shared_url: 'https://stuck.pl/c', created_at: '2026-10-17T11:00:00Z', updated_at: '2026-10-17T11:40:00Z' },
+        { id: 5, shared_url: 'https://slow.pl/e', created_at: '2026-10-17T11:30:00Z', updated_at: '2026-10-17T11:59:00Z' },
+      ]),
+    )
+
+    const items = await getInProgress(client, USER, NOW)
+
+    expect(items?.map((i) => [i.id, i.slow])).toEqual([
+      [8, false],
+      [5, true],
+    ])
+    expect(queries).toHaveLength(1)
+    expect(queries[0].table).toBe('recipe_shares')
+    expect(queries[0].calls).toContainEqual(['eq', 'user_id', USER])
+    expect(queries[0].calls).toContainEqual(['eq', 'status', 'pending'])
+    expect(getFailedShares).not.toHaveBeenCalled()
+  })
+
+  it('returns null when the query fails', async () => {
+    const { client } = makeSupabase(() => ({ data: null, error: { message: 'boom' } }))
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await getInProgress(client, USER, NOW)).toBeNull()
   })
 })
