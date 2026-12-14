@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import { acceptedFormat, IMAGE_CACHE_CONTROL, imageCacheKey, imageFallbackUrl, serveImage } from './image-cache'
+import { acceptedFormat, IMAGE_CACHE_CONTROL, IMAGE_FORMATS, imageCacheKey, imageFallbackUrl, serveImage } from './image-cache'
 
 const SUPABASE = 'https://abc.supabase.co'
 const PHOTO = `${SUPABASE}/storage/v1/object/public/recipe-images/x/706.png`
@@ -20,21 +20,51 @@ function setup(handle: (req: Request) => Promise<Response>) {
   const waits: Promise<unknown>[] = []
   const ctx = { waitUntil: (p: Promise<unknown>) => void waits.push(p) }
   const handler = vi.fn(handle)
-  const serve = async (accept = 'image/avif,image/webp,*/*') => {
-    const res = await serveImage(new Request(IMAGE_URL, { headers: { Accept: accept } }), handler, cache, ctx, SUPABASE)
+  const serve = async (accept = 'image/avif,image/webp,*/*', url = IMAGE_URL) => {
+    const res = await serveImage(new Request(url, { headers: { Accept: accept } }), handler, cache, ctx, SUPABASE)
     await Promise.all(waits)
     return res
   }
   return { cache, handler, serve }
 }
 
-describe('image cache keys (#357)', () => {
-  it('keys by URL and the output format the Accept header selects', () => {
-    expect(acceptedFormat('image/avif,image/webp')).toBe('avif')
-    expect(acceptedFormat('image/webp,*/*')).toBe('webp')
+describe('image cache keys (#357, #668)', () => {
+  it('picks the output format the handler would produce from the configured formats', () => {
+    expect(IMAGE_FORMATS).toEqual(['image/webp'])
+    // WebP only: a browser that also accepts AVIF gets the same WebP, so the same entry.
+    expect(acceptedFormat('image/avif,image/webp,*/*')).toBe('image/webp')
+    expect(acceptedFormat('image/webp,*/*')).toBe('image/webp')
+    expect(acceptedFormat('image/png,*/*')).toBe('orig')
     expect(acceptedFormat(null)).toBe('orig')
-    expect(imageCacheKey(IMAGE_URL, 'image/webp')).toContain('&__fmt=webp')
+    // With AVIF configured first, an AVIF-capable browser gets its own entry.
+    expect(acceptedFormat('image/avif,image/webp', ['image/avif', 'image/webp'])).toBe('image/avif')
+  })
+
+  it('shares one entry between AVIF- and WebP-only browsers, and keeps the original apart', () => {
+    expect(imageCacheKey(IMAGE_URL, 'image/avif,image/webp,*/*')).toBe(imageCacheKey(IMAGE_URL, 'image/webp'))
     expect(imageCacheKey(IMAGE_URL, 'image/webp')).not.toBe(imageCacheKey(IMAGE_URL, null))
+    expect(imageCacheKey(IMAGE_URL, 'image/webp', ['image/avif', 'image/webp'])).not.toBe(
+      imageCacheKey(IMAGE_URL, 'image/avif,image/webp', ['image/avif', 'image/webp']),
+    )
+  })
+
+  it('keys only on url, w and q: junk parameters and their order hit the same entry', () => {
+    const key = imageCacheKey(IMAGE_URL, 'image/webp')
+    expect(new URL(key).searchParams.get('url')).toBe(PHOTO)
+    expect(imageCacheKey(`${IMAGE_URL}&x=1`, 'image/webp')).toBe(key)
+    expect(imageCacheKey(`${IMAGE_URL}&x=2&utm_source=a`, 'image/webp')).toBe(key)
+    const reordered = `https://zapiszprzepis.pl/_next/image?q=75&w=48&url=${encodeURIComponent(PHOTO)}`
+    expect(imageCacheKey(reordered, 'image/webp')).toBe(key)
+    // A caller cannot pick the format through the query string.
+    expect(imageCacheKey(`${IMAGE_URL}&__fmt=orig`, 'image/webp')).toBe(key)
+  })
+
+  it('still separates different photos, widths and qualities', () => {
+    const key = imageCacheKey(IMAGE_URL, 'image/webp')
+    expect(imageCacheKey(IMAGE_URL.replace('w=48', 'w=96'), 'image/webp')).not.toBe(key)
+    expect(imageCacheKey(IMAGE_URL.replace('q=75', 'q=50'), 'image/webp')).not.toBe(key)
+    expect(imageCacheKey(IMAGE_URL.replace('706.png', '707.png'), 'image/webp')).not.toBe(key)
+    expect(imageCacheKey(`${IMAGE_URL}&w=96`, 'image/webp')).not.toBe(key)
   })
 })
 
@@ -69,6 +99,13 @@ describe('serveImage', () => {
     await serve('image/webp')
     await serve('image/png')
     expect(handler).toHaveBeenCalledTimes(2)
+  })
+
+  it('serves a request with junk parameters from the entry of the clean URL', async () => {
+    const { handler, serve } = setup(async () => new Response('img'))
+    await serve('image/avif,image/webp,*/*')
+    await serve('image/webp', `${IMAGE_URL}&x=1`)
+    expect(handler).toHaveBeenCalledTimes(1)
   })
 
   it('sends the visitor to the original photo when the transform fails, instead of a broken image', async () => {
