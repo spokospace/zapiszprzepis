@@ -4,6 +4,20 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { requireUser } from '@/lib/supabase/server'
 import { NOTIFICATIONS_PATH, recipePath } from '@/lib/routes'
+import { getInProgress } from '@/lib/notifications'
+import { inProgressSignature, type InProgressPoll } from '@/lib/notifications-poll'
+
+/**
+ * The /powiadomienia poll (#668): while a card is "W trakcie", the page asks
+ * only for the signed-in user's pending shares (one query) and refreshes the
+ * whole page — header, bell, feed — only when the answer changed. Signed-in
+ * only (requireUser); the query is scoped to the user by `user_id` and RLS.
+ */
+export async function pollInProgress(): Promise<InProgressPoll> {
+  const { supabase, user } = await requireUser()
+  const items = await getInProgress(supabase, user.id)
+  return items === null ? null : { signature: inProgressSignature(items) }
+}
 
 /**
  * "Otwórz przepis" on a Gotowe card (E01-S15): mark the recipe read — it moves

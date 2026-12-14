@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { finishedMessage } from './notifications-poll'
+import { finishedMessage, inProgressSignature, pollNeedsRefresh } from './notifications-poll'
 import type { NotificationsResult } from './notifications'
 
 const ok = (over: Partial<Extract<NotificationsResult, { status: 'ok' }>>): NotificationsResult => ({
@@ -29,5 +29,37 @@ describe('finishedMessage', () => {
     expect(finishedMessage([7], ok({ ready: [ready(3, 'Stary')] }))).toBe('')
     expect(finishedMessage([], ok({ ready: [ready(7, 'Sernik')] }))).toBe('')
     expect(finishedMessage([7], { status: 'error' })).toBe('')
+  })
+})
+
+describe('inProgressSignature', () => {
+  it('lists the cards in order and marks the slow ones', () => {
+    expect(inProgressSignature([])).toBe('')
+    expect(inProgressSignature([{ id: 8, slow: false }, { id: 5, slow: true }])).toBe('8,5s')
+  })
+})
+
+describe('pollNeedsRefresh', () => {
+  const shown = inProgressSignature([{ id: 8, slow: false }, { id: 5, slow: false }])
+
+  it('does not refresh while the "W trakcie" set is unchanged', () => {
+    expect(pollNeedsRefresh(shown, { signature: '8,5' })).toBe(false)
+  })
+
+  it('refreshes when a card finished, failed or went stale (left the set)', () => {
+    expect(pollNeedsRefresh(shown, { signature: '8' })).toBe(true)
+    expect(pollNeedsRefresh(shown, { signature: '' })).toBe(true)
+  })
+
+  it('refreshes when a card turned slow', () => {
+    expect(pollNeedsRefresh(shown, { signature: '8,5s' })).toBe(true)
+  })
+
+  it('refreshes when a new card appeared', () => {
+    expect(pollNeedsRefresh(shown, { signature: '9,8,5' })).toBe(true)
+  })
+
+  it('does not refresh when the check failed', () => {
+    expect(pollNeedsRefresh(shown, null)).toBe(false)
   })
 })

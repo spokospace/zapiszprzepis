@@ -40,13 +40,7 @@ export async function getNotifications(
 ): Promise<NotificationsResult> {
   const [failed, pending, completed] = await Promise.all([
     getFailedShares(supabase, userId),
-    supabase
-      .from('recipe_shares')
-      .select('id, shared_url, created_at, updated_at')
-      .eq('user_id', userId)
-      .eq('status', 'pending')
-      .order('created_at', { ascending: false })
-      .limit(IN_PROGRESS_LIMIT),
+    pendingShares(supabase, userId),
     supabase
       .from('recipe_shares')
       .select('id, shared_url, recipe_id, created_at, read_at')
@@ -73,14 +67,34 @@ export async function getNotifications(
     at: s.created_at,
   }))
 
-  const pendingSeen = new Set<string>()
-  const inProgress: InProgressItem[] = []
-  for (const s of pending.data ?? []) {
-    // A stale pending share (#382) is a problem, listed by getFailedShares.
+  return { status: 'ok', problems, inProgress: toInProgress(pending.data ?? [], now), ready: await readyItems(supabase, completed.data ?? []) }
+}
+
+type PendingRow = { id: number; shared_url: string; created_at: string; updated_at: string }
+
+/** The user's pending shares, newest first — the one query behind "W trakcie". */
+function pendingShares(supabase: ServerClient, userId: string) {
+  return supabase
+    .from('recipe_shares')
+    .select('id, shared_url, created_at, updated_at')
+    .eq('user_id', userId)
+    .eq('status', 'pending')
+    .order('created_at', { ascending: false })
+    .limit(IN_PROGRESS_LIMIT)
+}
+
+/**
+ * Pending rows → "W trakcie" cards: one per link, stale ones left out (#382,
+ * getFailedShares lists them as problems), `slow` past SLOW_AFTER_MS.
+ */
+function toInProgress(rows: PendingRow[], now: Date): InProgressItem[] {
+  const seen = new Set<string>()
+  const items: InProgressItem[] = []
+  for (const s of rows) {
     if (isStalePending({ status: 'pending', updated_at: s.updated_at }, now)) continue
-    if (pendingSeen.has(s.shared_url)) continue
-    pendingSeen.add(s.shared_url)
-    inProgress.push({
+    if (seen.has(s.shared_url)) continue
+    seen.add(s.shared_url)
+    items.push({
       id: s.id,
       url: s.shared_url,
       domain: shareDomain(s.shared_url),
@@ -88,8 +102,25 @@ export async function getNotifications(
       slow: now.getTime() - Date.parse(s.created_at) > SLOW_AFTER_MS,
     })
   }
+  return items
+}
 
-  return { status: 'ok', problems, inProgress, ready: await readyItems(supabase, completed.data ?? []) }
+/**
+ * Only the "W trakcie" cards, for the /powiadomienia poll (#668): one query
+ * instead of the whole feed. Same rules as getNotifications, so the poll and
+ * the page agree on the set. `null` when the query failed.
+ */
+export async function getInProgress(
+  supabase: ServerClient,
+  userId: string,
+  now: Date = new Date(),
+): Promise<InProgressItem[] | null> {
+  const { data, error } = await pendingShares(supabase, userId)
+  if (error) {
+    console.error('[notifications] Failed to load pending shares:', error)
+    return null
+  }
+  return toInProgress(data ?? [], now)
 }
 
 type CompletedRow = { id: number; shared_url: string; recipe_id: number | null; created_at: string; read_at: string | null }

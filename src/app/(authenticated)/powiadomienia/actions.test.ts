@@ -8,10 +8,11 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('next/cache', () => ({ revalidatePath: vi.fn() }))
 vi.mock('@/lib/supabase/server', () => ({ requireUser: vi.fn() }))
+vi.mock('server-only', () => ({}))
 
 import { revalidatePath } from 'next/cache'
 import { requireUser } from '@/lib/supabase/server'
-import { clearReadShares, openReadyShare } from './actions'
+import { clearReadShares, openReadyShare, pollInProgress } from './actions'
 
 type Result = { data?: unknown; error?: unknown }
 type Call = [string, ...unknown[]]
@@ -112,5 +113,40 @@ describe('clearReadShares', () => {
     expect(calls).toContainEqual(['not', 'read_at', 'is', null])
     expect(calls).toContainEqual(['is', 'cleared_at', null])
     expect(revalidatePath).toHaveBeenCalledWith('/', 'layout')
+  })
+})
+
+describe('pollInProgress', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it('requires a signed-in user and queries nothing without one', async () => {
+    const { queries } = makeSupabase(() => ({ data: [] }))
+    vi.mocked(requireUser).mockRejectedValue(new Error('REDIRECT /login'))
+    await expect(pollInProgress()).rejects.toThrow('REDIRECT /login')
+    expect(queries).toHaveLength(0)
+  })
+
+  it('reads only the user’s pending shares, in one query, and answers their signature', async () => {
+    const now = new Date().toISOString()
+    const { client, queries } = makeSupabase(() => ({
+      data: [{ id: 8, shared_url: 'https://fresh.pl/d', created_at: now, updated_at: now }],
+      error: null,
+    }))
+    signIn(client)
+
+    expect(await pollInProgress()).toEqual({ signature: '8' })
+    expect(queries).toHaveLength(1)
+    expect(queries[0].table).toBe('recipe_shares')
+    expect(queries[0].calls).toContainEqual(['eq', 'user_id', 'user-1'])
+    expect(queries[0].calls).toContainEqual(['eq', 'status', 'pending'])
+    expect(queries[0].calls.map((c) => c[0])).not.toContain('update')
+    expect(revalidatePath).not.toHaveBeenCalled()
+  })
+
+  it('answers null when the query fails, so the page does not refresh', async () => {
+    const { client } = makeSupabase(() => ({ data: null, error: { message: 'boom' } }))
+    signIn(client)
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(await pollInProgress()).toBeNull()
   })
 })
