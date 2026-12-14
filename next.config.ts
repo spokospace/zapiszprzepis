@@ -1,5 +1,6 @@
 import type { NextConfig } from "next"
 import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare"
+import { IMAGE_FORMATS } from "./src/lib/image-cache"
 import { imageRemotePatterns } from "./src/lib/image-remote-patterns"
 
 const nextConfig: NextConfig = {
@@ -12,6 +13,8 @@ const nextConfig: NextConfig = {
       process.env.WORKERS_CI_COMMIT_SHA?.slice(0, 12) || Date.now().toString(36),
   },
   images: {
+    // One list for Next and the Worker's image cache key (src/lib/image-cache.ts).
+    formats: IMAGE_FORMATS,
     remotePatterns: imageRemotePatterns(process.env.NEXT_PUBLIC_SUPABASE_URL),
   },
   // The sign-up page moved to its Polish slug. The old path keeps answering with a

@@ -6,7 +6,9 @@
  * the optimized response carried no cache header, every list view re-downloaded
  * every photo, and every request re-fetched and re-transformed its source. Here a
  * resized image is kept in the Workers Cache API and in the browser for a day,
- * one entry per URL and output format.
+ * one entry per source URL, width, quality and output format — nothing else from
+ * the query string, so junk parameters (`&x=1`) cannot fill the cache with
+ * copies of the same photo (#668).
  *
  * When a transform fails (e.g. the Images quota is used up), the visitor is sent
  * to the original photo instead of a broken image — only for the Supabase Storage
@@ -18,20 +20,37 @@ import { IMAGE_BASE_URL } from './image-host'
 /** A day: re-archiving a recipe overwrites its photo at the same URL. */
 export const IMAGE_CACHE_CONTROL = 'public, max-age=86400'
 
-type Format = 'avif' | 'webp' | 'orig'
+/**
+ * The output formats `/_next/image` may produce, most preferred first. next.config
+ * passes this to `images.formats`, and OpenNext bakes it into its image handler, so
+ * the cache key below always matches the format the handler really returns.
+ * Next's default (WebP only); add `image/avif` here, not in next.config.
+ */
+export const IMAGE_FORMATS: ('image/avif' | 'image/webp')[] = ['image/webp']
 
-/** The output format OpenNext picks from Accept; the Cache API ignores `Vary`. */
-export function acceptedFormat(accept: string | null): Format {
-  if (accept?.includes('image/avif')) return 'avif'
-  if (accept?.includes('image/webp')) return 'webp'
-  return 'orig'
+/**
+ * The output format OpenNext picks: the first configured format the Accept header
+ * names, else the source format. The Cache API ignores `Vary`, so it goes in the key.
+ */
+export function acceptedFormat(accept: string | null, formats: readonly string[] = IMAGE_FORMATS): string {
+  return formats.find((format) => accept?.includes(format)) ?? 'orig'
 }
 
-/** One cache entry per image URL and output format. */
-export function imageCacheKey(requestUrl: string, accept: string | null): string {
+/** The query parameters OpenNext's image handler reads; the key ignores all others. */
+const KEY_PARAMS = ['url', 'w', 'q'] as const
+
+/** One cache entry per source URL, width, quality and output format. */
+export function imageCacheKey(
+  requestUrl: string,
+  accept: string | null,
+  formats: readonly string[] = IMAGE_FORMATS,
+): string {
   const url = new URL(requestUrl)
-  url.searchParams.set('__fmt', acceptedFormat(accept))
-  return url.toString()
+  const key = new URL(url.pathname, url.origin)
+  // getAll keeps a repeated parameter (which the handler rejects) from sharing a valid entry.
+  for (const name of KEY_PARAMS) for (const value of url.searchParams.getAll(name)) key.searchParams.append(name, value)
+  key.searchParams.set('__fmt', acceptedFormat(accept, formats))
+  return key.toString()
 }
 
 /** The original photo behind `/_next/image?url=…`, only when it is on our Supabase Storage. */
