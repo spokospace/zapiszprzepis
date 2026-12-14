@@ -4,6 +4,31 @@ Dziennik pomiarów produkcji i prób rozwiązań. Nowe wpisy na górze, godziny 
 
 Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichymi minutami, bo błędy trwają dłużej niż samo obciążenie. Pomiary zrobione kilka minut po sobie nie są porównywalne.
 
+## 2026-12-14
+
+### TTFB stron publicznych z USA po przejściu na pliki (#545) (23:17 UTC)
+
+**Co:** czy goście i roboty spoza Europy dostają publiczne strony szybko, teraz gdy przepisy, kategorie i profile są plikami (#777, #786 i wcześniejsze). Kryterium z #545: mediana TTFB z US East ≤ 0,5 s dla `/przepis/{slug}`, `/przepisy/{kategoria}` i `/u/{username}`.
+
+**Jak:** sesja w chmurze, Cloudflare `IAD`/`EWR` (US East). `curl` z User-Agentem `AhrefsBot/7.0`, 10 żądań na adres po kolei, `time_starttransfer`. Tuż wcześniej `pnpm smoke:prod` ✓ (3 strony × 10 prób, 19 plików statycznych, 30 przepisów) po buildzie `master` z #791–#794.
+
+**Wynik:**
+
+| Adres | min | mediana | max | Kody |
+| --- | --- | --- | --- | --- |
+| `/przepis/zakwas-buraczany` | 0,147 s | 0,182 s | 0,542 s | 200 × 10 |
+| `/przepis/jagodzianki-z-jasminowymi-jagodami-i-tymiankiem` | 0,144 s | 0,189 s | 0,468 s | 200 × 10 |
+| `/przepis/zakwas-na-zur` | 0,142 s | 0,162 s | 0,204 s | 200 × 10 |
+| `/przepisy/zupy` | 0,146 s | 0,171 s | 0,263 s | 200 × 10 |
+| `/u/uzytkownik-4` | 0,131 s | 0,162 s | 0,201 s | 200 × 10 |
+| `/u/tola` | 0,140 s | 0,179 s | 0,463 s | 200 × 10 |
+
+- Mediana każdego adresu 0,16–0,19 s, czyli poniżej celu 0,5 s; w #545 (2026-10-26, ten sam region) było 0,5–2,5 s, a w audycie Ahrefs 1,8–17 s.
+- Pierwsze żądanie do przepisu bywa wolniejsze (do 0,68 s we wcześniejszej próbie o 23:10 UTC), kolejne 0,15–0,45 s.
+- Plik kategorii ma `ETag` i `cf-cache-status: HIT`, bez Workera.
+
+**Czego to nie dowodzi:** to jedno miejsce (US East) i ruch sekwencyjny, nie współbieżny crawl. Nie sprawdzono Azji ani Ameryki Południowej. Profil bez publicznych przepisów i nieistniejące adresy nadal idą przez Workera. Ponownego crawla Ahrefs (drugie kryterium #545) nie zrobiono; wymaga konta właściciela.
+
 ## 2026-12-01
 
 ### Profile jako pliki na produkcji po #786 (14:02–14:12 UTC)
