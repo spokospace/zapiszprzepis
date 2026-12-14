@@ -2653,3 +2653,191 @@ describe('runExtractRecipe — idempotency guard (#580 phase 3)', () => {
     expect(fetchMock).toHaveBeenCalled()
   })
 })
+
+// #759: a blog post that gives ONE structured recipe and closes with a prose serving
+// idea (karointhekitchen.com, "Zakwas ze świeżych buraków… Sałatka z kiszonych
+// buraków"). The model returned the paragraph as a second entry in 4 of 6 real runs;
+// a link with several dishes keeps no gallery, so the post's four body photos were
+// lost with it. Page shape reduced from the real source: lazy-loaded WordPress <img>
+// (data:-GIF src, real URL in data-lazy-src, <noscript> copy) between the method
+// paragraphs, the trailing salad paragraph, then the ingredient list.
+describe('runExtractRecipe — one recipe plus a prose serving idea (#759)', () => {
+  const SOURCE_URL =
+    'https://www.karointhekitchen.com/zupy/zakwas-ze-swiezych-burakow-na-czerwony-barszcz-i-do-picia-salatka-z-kiszonych-burakow'
+  const EVENT = { ...BASE_EVENT, sharedUrl: SOURCE_URL }
+  const photo = (n: number) => `https://www.karointhekitchen.com/wp-content/uploads/2015/12/zakwas_z_burakow${n}.jpg`
+  const lazyImg = (n: number) =>
+    `<img width="949" height="709" src="data:image/gif;base64,R0lGODdhAQABAPAAAP///wAAACwAAAAAAQABAEACAkQBADs=" data-lazy-src="${photo(n)}" class="vc_single_image-img attachment-full" alt="" />` +
+    `<noscript><img width="949" height="709" src="${photo(n)}" class="vc_single_image-img attachment-full" alt="" /></noscript>`
+  const SALAD_PARAGRAPH =
+    'Z pozostałych po odlaniu płynu buraków możecie przygotować szybką i bardzo zdrową sałatkę z kiszonych buraków. ' +
+    '300-400g kiszonych buraków kroimy drobno w słupki, dodajemy drobno pokrojony 1 kiszony ogórek, 1 czerwoną średnią cebulę lub szalotkę, ' +
+    'starte na tarce małe twarde, słodko-winne jabłko. Doprawiamy całość oliwą z oliwek, olejem rzepakowym lub lnianym, solą, pieprzem i odrobiną cukru. ' +
+    'Do kotletów mielonych czy klopsów – idealna!'
+  const INGREDIENT_LINES = [
+    '850-1000g buraków, najlepiej długich (waga po obraniu)',
+    '2 litry wody, koniecznie miękkiej, nie z kranu – użyjcie mineralnej',
+    '2 płaskie łyżki stołowe soli kamiennej',
+    '½ główki czosnku – 6 średnich ząbków',
+    '5-6 listków laurowych',
+    '8-10 ziaren ziela angielskiego',
+    '1 łyżeczka czarnego ziarnistego pieprzu',
+  ]
+  const METHOD = [
+    'Gotujemy wodę, wsypujemy do niej sól, rozpuszczamy ją dokładnie i studzimy do około 45⁰C.',
+    'Buraki myjemy, obieramy i kroimy w plastry około 7 mm. Czosnek lekko miażdżymy.',
+    'Buraki i czosnek układamy w naczyniu, przekładając przyprawami, i zalewamy ciepłą solanką.',
+    'Obciążamy talerzykiem i słoikiem z wodą, przykrywamy gazą i kisimy 7–14 dni.',
+    'Gotowy zakwas przelewamy przez sitko do wyparzonych słoików i przechowujemy w lodówce.',
+  ]
+  const markdown = [
+    '# Zakwas ze świeżych buraków – na czerwony barszcz i do picia. Sałatka z kiszonych buraków',
+    'Smaczny i zdrowy zakwas buraczany, naszykowany ze świeżych buraków i przypraw.',
+    `![](${photo(1)})`,
+    METHOD[0],
+    `![](${photo(2)})`,
+    METHOD[1],
+    METHOD[2],
+    METHOD[3],
+    `![](${photo(3)})`,
+    'Jeśli pojawi się jakakolwiek pleśń – zakwas jest do wylania i do zrobienia od nowa.',
+    `![](${photo(4)})`,
+    METHOD[4],
+    SALAD_PARAGRAPH,
+    'SKŁADNIKI - naczynie o pojemności 2,5-3l',
+    ...INGREDIENT_LINES.map((line) => `- ${line}`),
+  ].join('\n\n')
+  const html =
+    '<article>' +
+    '<p>Smaczny i zdrowy zakwas buraczany, naszykowany ze świeżych buraków i przypraw.</p>' +
+    lazyImg(1) +
+    `<p>${METHOD[0]}</p>` +
+    lazyImg(2) +
+    METHOD.slice(1, 4).map((step) => `<p>${step}</p>`).join('') +
+    lazyImg(3) +
+    '<p>Jeśli pojawi się jakakolwiek pleśń – zakwas jest do wylania i do zrobienia od nowa.</p>' +
+    lazyImg(4) +
+    `<p>${METHOD[4]}</p><p>${SALAD_PARAGRAPH}</p>` +
+    `<h4>SKŁADNIKI - naczynie o pojemności 2,5-3l</h4><ul>${INGREDIENT_LINES.map((line) => `<li>${line}</li>`).join('')}</ul>` +
+    '</article>'
+
+  const starter = {
+    title: 'Zakwas buraczany',
+    ingredients: [
+      { name: 'buraki, najlepiej długie', amount: '850-1000', unit: 'g', section: '' },
+      { name: 'woda mineralna', amount: '2', unit: 'l', section: '' },
+      { name: 'sól kamienna', amount: '2', unit: 'łyżki', section: '' },
+      { name: 'czosnek', amount: '6', unit: 'ząbków', section: '' },
+      { name: 'liście laurowe', amount: '5-6', unit: '', section: '' },
+      { name: 'ziele angielskie', amount: '8-10', unit: 'ziaren', section: '' },
+      { name: 'czarny pieprz ziarnisty', amount: '1', unit: 'łyżeczka', section: '' },
+    ],
+    steps: METHOD.map((text, index) => ({ text, image: index === 1 ? photo(2) : null })),
+    category: 'przetwory',
+  }
+  // What the model returned in 4 of 6 real runs next to the starter.
+  const salad = {
+    title: 'Sałatka z kiszonych buraków',
+    ingredients: [
+      { name: 'kiszone buraki', amount: '300-400', unit: 'g', section: '' },
+      { name: 'ogórek kiszony', amount: '1', unit: '', section: '' },
+      { name: 'czerwona cebula lub szalotka', amount: '1', unit: '', section: '' },
+      { name: 'jabłko', amount: '1', unit: '', section: '' },
+      { name: 'oliwa z oliwek', amount: '', unit: '', section: '' },
+      { name: 'olej rzepakowy lub lniany', amount: '', unit: '', section: '' },
+      { name: 'sól', amount: '', unit: '', section: '' },
+      { name: 'pieprz', amount: '', unit: '', section: '' },
+      { name: 'cukier', amount: '', unit: '', section: '' },
+    ],
+    steps: [
+      { text: 'Kiszone buraki pokrój w słupki, dodaj ogórek, cebulę i starte jabłko.', image: null },
+      { text: 'Dopraw oliwą, solą, pieprzem i cukrem.', image: null },
+    ],
+    category: 'salatki',
+  }
+  const answer = (...recipes: unknown[]) => JSON.stringify({ recipes })
+
+  it('stores one recipe when the model returns the serving idea as a second entry', async () => {
+    const mock = makeSupabaseMock()
+    mock.queue('recipes', { data: { id: 1122 }, error: null })
+
+    const result = await runExtractRecipe(EVENT, {
+      fetch: makeFetchMock({ firecrawlMarkdown: markdown, firecrawlHtml: html, openaiContent: answer(starter, salad) }),
+      supabase: mock.supabase as any,
+      deferImages: true,
+    })
+
+    expect(mock.insertArgsAll('recipes')).toHaveLength(1)
+    expect(mock.insertArgs('recipes')).toMatchObject({ title: 'Zakwas buraczany', source_key: null })
+    expect(result).toMatchObject({ recipeId: 1122 })
+  })
+
+  it("keeps the post's four body photos as the recipe's gallery and maps the step photo", async () => {
+    const mock = makeSupabaseMock()
+    mock.queue('recipes', { data: { id: 1122 }, error: null })
+
+    const result = await runExtractRecipe(EVENT, {
+      fetch: makeFetchMock({ firecrawlMarkdown: markdown, firecrawlHtml: html, openaiContent: answer(starter, salad) }),
+      supabase: mock.supabase as any,
+      deferImages: true,
+    })
+
+    expect(result.images).toHaveLength(1)
+    const [job] = result.images!
+    // Lazy-loaded <img> (data-lazy-src) are read, the data: placeholder is not.
+    expect(job.gallery).toEqual([photo(1), photo(2), photo(3), photo(4)])
+    expect(job.gallery.some((url) => url.startsWith('data:'))).toBe(false)
+    expect(job.stepSources).toEqual([null, photo(2), null, null, null])
+  })
+
+  it('still stores every dish of a real multi-recipe post, each with its own list', async () => {
+    const mock = makeSupabaseMock()
+    mock.queue('recipes', { data: { id: 50 }, error: null })
+    mock.queue('recipes', { data: { id: 51 }, error: null })
+    const menuMarkdown = [
+      '# Wigilijne menu: barszcz i uszka',
+      '## Barszcz czerwony',
+      'Składniki:',
+      '- 1 l zakwasu buraczanego',
+      '- 1 l bulionu warzywnego',
+      '- 2 ząbki czosnku',
+      'Bulion zagotuj, wlej zakwas, dopraw czosnkiem.',
+      '## Uszka z grzybami',
+      'Składniki:',
+      '- 300 g mąki pszennej',
+      '- 50 g suszonych grzybów',
+      '- 1 cebula',
+      'Zagnieć ciasto, nałóż farsz z grzybów i cebuli, ugotuj.',
+    ].join('\n\n')
+    const borscht = {
+      title: 'Barszcz czerwony',
+      ingredients: [
+        { name: 'zakwas buraczany', amount: '1', unit: 'l', section: '' },
+        { name: 'bulion warzywny', amount: '1', unit: 'l', section: '' },
+        { name: 'czosnek', amount: '2', unit: 'ząbki', section: '' },
+      ],
+      steps: [{ text: 'Bulion zagotuj, wlej zakwas, dopraw czosnkiem.', image: null }],
+      category: 'zupy',
+    }
+    const dumplings = {
+      title: 'Uszka z grzybami',
+      ingredients: [
+        { name: 'mąka pszenna', amount: '300', unit: 'g', section: '' },
+        { name: 'suszone grzyby', amount: '50', unit: 'g', section: '' },
+        { name: 'cebula', amount: '1', unit: '', section: '' },
+      ],
+      steps: [{ text: 'Zagnieć ciasto, nałóż farsz z grzybów i cebuli, ugotuj.', image: null }],
+      category: 'obiady',
+    }
+
+    await runExtractRecipe(BASE_EVENT, {
+      fetch: makeFetchMock({ firecrawlMarkdown: menuMarkdown, openaiContent: answer(borscht, dumplings) }),
+      supabase: mock.supabase as any,
+    })
+
+    expect(mock.insertArgsAll('recipes')).toMatchObject([
+      { title: 'Barszcz czerwony', source_key: '0' },
+      { title: 'Uszka z grzybami', source_key: '1' },
+    ])
+  })
+})
