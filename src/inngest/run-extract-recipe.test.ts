@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { runExtractRecipe, storeCoverAndGallery } from '@/inngest/run-extract-recipe'
+import { NonRetriableError } from 'inngest'
+import { isRetriable, runExtractRecipe, storeCoverAndGallery } from '@/inngest/run-extract-recipe'
 import { DISH_ENTRY_RULE } from '@/lib/dish-entry-rule'
 import { archiveImage, archiveRecipeImages } from '@/lib/recipe-image-archive'
 import { LABEL_MODEL } from '@/lib/recipe-labeling'
@@ -2839,5 +2840,91 @@ describe('runExtractRecipe — one recipe plus a prose serving idea (#759)', () 
       { title: 'Barszcz czerwony', source_key: '0' },
       { title: 'Uszka z grzybami', source_key: '1' },
     ])
+  })
+})
+
+describe('runExtractRecipe — retriable vs final failures (#380)', () => {
+  const openAiDown = () => {
+    const base = makeFetchMock()
+    return vi.fn().mockImplementation((url: string, init?: RequestInit) =>
+      String(url).includes('openai.com')
+        ? Promise.resolve({ ok: false, status: 503, statusText: '', json: async () => ({}) })
+        : base(url, init),
+    )
+  }
+
+  it('makes a content failure final: NonRetriableError, share failed with its reason, even on the first attempt', async () => {
+    const mock = makeSupabaseMock()
+    const fetch = makeFetchMock({ openaiContent: JUNK_RECIPE_JSON })
+
+    const error = await runExtractRecipe(BASE_EVENT, { fetch, supabase: mock.supabase as any, finalAttempt: false }).catch(
+      (e: unknown) => e,
+    )
+
+    expect(error).toBeInstanceOf(NonRetriableError)
+    expect(isRetriable(error)).toBe(false)
+    expect((error as Error).message).toMatch('no usable recipe')
+    expect(mock.didUpdate('recipe_shares', { status: 'failed', error_message: (error as Error).message })).toBe(true)
+  })
+
+  it('makes an unreadable model answer final', async () => {
+    const mock = makeSupabaseMock()
+    const fetch = makeFetchMock({ openaiContent: 'Oto przepis: naleśniki' })
+
+    const error = await runExtractRecipe(BASE_EVENT, { fetch, supabase: mock.supabase as any, finalAttempt: false }).catch(
+      (e: unknown) => e,
+    )
+
+    expect(error).toBeInstanceOf(NonRetriableError)
+    expect(mock.didUpdate('recipe_shares', { status: 'failed' })).toBe(true)
+  })
+
+  it('leaves the share pending on a transient provider error before the last attempt, so Inngest retries it', async () => {
+    const mock = makeSupabaseMock()
+
+    const error = await runExtractRecipe(BASE_EVENT, {
+      fetch: openAiDown(),
+      supabase: mock.supabase as any,
+      finalAttempt: false,
+    }).catch((e: unknown) => e)
+
+    expect((error as Error).message).toMatch('OpenAI failed: HTTP 503')
+    expect(isRetriable(error)).toBe(true)
+    expect(mock.didUpdate('recipe_shares', { status: 'failed' })).toBe(false)
+  })
+
+  it('fails the share on the last attempt of a transient error', async () => {
+    const mock = makeSupabaseMock()
+
+    await expect(
+      runExtractRecipe(BASE_EVENT, { fetch: openAiDown(), supabase: mock.supabase as any, finalAttempt: true }),
+    ).rejects.toThrow('OpenAI failed: HTTP 503')
+
+    expect(mock.didUpdate('recipe_shares', { status: 'failed', error_message: 'OpenAI failed: HTTP 503' })).toBe(true)
+  })
+
+  it('makes a refused Facebook embed final, before any scrape', async () => {
+    const mock = makeSupabaseMock()
+    const fetch = makeFacebookFetchMock({ caption: null, embedRefused: true })
+
+    const error = await runExtractRecipe(FB_EVENT, { fetch, supabase: mock.supabase as any, finalAttempt: false }).catch(
+      (e: unknown) => e,
+    )
+
+    expect(error).toBeInstanceOf(NonRetriableError)
+    expect((error as Error).message).toMatch('Facebook nie udostępnia treści tego posta')
+    expect(mock.didUpdate('recipe_shares', { status: 'failed' })).toBe(true)
+  })
+
+  it('keeps a junk render retriable: it is usually transient', async () => {
+    const mock = makeSupabaseMock()
+    const fetch = makeFetchMock({ firecrawlMarkdown: '', firecrawlHtml: '' })
+
+    const error = await runExtractRecipe(BASE_EVENT, { fetch, supabase: mock.supabase as any, finalAttempt: false }).catch(
+      (e: unknown) => e,
+    )
+
+    expect(isRetriable(error)).toBe(true)
+    expect(mock.didUpdate('recipe_shares', { status: 'failed' })).toBe(false)
   })
 })

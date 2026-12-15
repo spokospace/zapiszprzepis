@@ -5,6 +5,7 @@
 // Nothing here may import `server-only` or anything Next-specific: this code is
 // bundled into the Worker entrypoint, outside the Next.js request path.
 
+import { failoverDispatchKey } from '../inngest/dispatch-key'
 import { fetchFirecrawlLimit } from './api-limits'
 import {
   accessToken,
@@ -305,6 +306,8 @@ export async function failoverStalePendingShares(env: CronEnv, now: Date = new D
         // before the source type was persisted — it runs the full scrape path.
         sourceType: intent.sourceType ?? 'web_blog',
         userId: row.user_id,
+        // The function's idempotency key (#380), stable so a repeat re-send runs once.
+        dispatchKey: failoverDispatchKey(row.id),
       }
       const sent = await fetch(`${INNGEST_EVENT_BASE_URL}/e/${eventKey}`, {
         method: 'POST',

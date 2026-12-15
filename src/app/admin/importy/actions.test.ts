@@ -67,6 +67,8 @@ describe('retryImport', () => {
         sharedText: undefined,
         sourceType: 'web_blog',
         userId: USER,
+        // A retry re-sends a share already run, so it gets its own idempotency key (#380).
+        dispatchKey: expect.stringMatching(/^7:retry:\d+$/),
       },
     })
   })

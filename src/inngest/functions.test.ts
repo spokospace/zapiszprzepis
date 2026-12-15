@@ -5,7 +5,8 @@ vi.mock('@supabase/supabase-js', () => ({
 }))
 vi.mock('@/lib/env', () => ({ SUPABASE_URL: 'https://db.example', getSuabaseServiceRoleKey: () => 'service-key' }))
 vi.mock('@/lib/recipe-cache', () => ({ revalidateRecipeCaches: vi.fn() }))
-vi.mock('./run-extract-recipe', () => ({
+vi.mock('./run-extract-recipe', async (importActual) => ({
+  isRetriable: (await importActual<typeof import('./run-extract-recipe')>()).isRetriable,
   runExtractRecipe: vi.fn(),
   storeCoverAndGallery: vi.fn(),
   storeStepImages: vi.fn(),
@@ -13,8 +14,9 @@ vi.mock('./run-extract-recipe', () => ({
 
 import { createClient } from '@supabase/supabase-js'
 import { revalidateRecipeCaches } from '@/lib/recipe-cache'
-import { extractRecipeJob } from './functions'
-import { runExtractRecipe, storeCoverAndGallery, storeStepImages } from './run-extract-recipe'
+import { NonRetriableError } from 'inngest'
+import { EXTRACT_RECIPE_OPTIONS, extractRecipeJob, failStillPendingShare } from './functions'
+import { isRetriable, runExtractRecipe, storeCoverAndGallery, storeStepImages } from './run-extract-recipe'
 
 /** Runs every step inline and records the step ids in order, like a first Inngest pass. */
 function fakeStep() {
@@ -108,5 +110,106 @@ describe('extractRecipeJob — cache invalidation (#445)', () => {
 
     expect(step.ids).toEqual(['extract'])
     expect(revalidateRecipeCaches).not.toHaveBeenCalled()
+  })
+})
+
+/**
+ * Drives the job the way Inngest's retry policy does for one failing step: run,
+ * and on a retriable error run again with the next attempt number, up to
+ * `retries + 1` attempts. Returns how many attempts ran and the final error.
+ */
+async function runWithRetries() {
+  const maxAttempts = EXTRACT_RECIPE_OPTIONS.retries + 1
+  let attempts = 0
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    attempts++
+    try {
+      await extractRecipeJob({ event: EVENT, step: fakeStep(), attempt, maxAttempts })
+      return { attempts, error: null }
+    } catch (error) {
+      if (!isRetriable(error) || attempt + 1 === maxAttempts) return { attempts, error }
+    }
+  }
+  throw new Error('unreachable')
+}
+
+describe('extractRecipeJob — attempts and the share state (#380)', () => {
+  it('runs a content failure once', async () => {
+    vi.mocked(runExtractRecipe).mockRejectedValue(new NonRetriableError('Extracted content has no usable recipe'))
+
+    const { attempts, error } = await runWithRetries()
+
+    expect(attempts).toBe(1)
+    expect(error).toBeInstanceOf(NonRetriableError)
+    // The first attempt is not the last one, yet the extraction (which marks the
+    // share for a non-retriable error regardless) was told so.
+    expect(vi.mocked(runExtractRecipe).mock.calls[0][1].finalAttempt).toBe(false)
+  })
+
+  it('retries a transient failure and tells only the last attempt to fail the share', async () => {
+    vi.mocked(runExtractRecipe).mockRejectedValue(new Error('OpenAI failed: HTTP 503'))
+
+    const { attempts } = await runWithRetries()
+
+    expect(attempts).toBe(4)
+    expect(vi.mocked(runExtractRecipe).mock.calls.map(([, deps]) => deps.finalAttempt)).toEqual([false, false, false, true])
+  })
+
+  it('stops retrying once an attempt succeeds', async () => {
+    vi.mocked(runExtractRecipe).mockRejectedValueOnce(new Error('OpenAI failed: HTTP 503')).mockResolvedValue(RESULT)
+
+    const { attempts, error } = await runWithRetries()
+
+    expect(attempts).toBe(2)
+    expect(error).toBeNull()
+  })
+})
+
+describe('extract-recipe flow control (#380)', () => {
+  it('runs one share dispatch once: idempotency on the dispatch key, retries 3', () => {
+    expect(EXTRACT_RECIPE_OPTIONS.idempotency).toBe('event.data.dispatchKey')
+    expect(EXTRACT_RECIPE_OPTIONS.retries).toBe(3)
+  })
+
+  it('limits each user to 2 extractions at once', () => {
+    expect(EXTRACT_RECIPE_OPTIONS.concurrency).toEqual([{ key: 'event.data.userId', limit: 2 }])
+  })
+})
+
+describe('failStillPendingShare — onFailure backstop (#380)', () => {
+  function updateSpy() {
+    const filters: Array<[string, string, unknown]> = []
+    const chain: Record<string, unknown> = {}
+    for (const op of ['eq', 'lte']) {
+      chain[op] = (column: string, value: unknown) => {
+        filters.push([op, column, value])
+        return chain
+      }
+    }
+    chain.then = (resolve: (v: unknown) => void) => resolve({ error: null })
+    const update = vi.fn(() => chain)
+    return { supabase: { from: () => ({ update }) } as never, update, filters }
+  }
+
+  it('fails only a share still pending from this event', async () => {
+    const { supabase, update, filters } = updateSpy()
+
+    await failStillPendingShare(supabase, { data: { shareId: 4 }, ts: Date.UTC(2026, 0, 1) }, 'killed')
+
+    expect(update).toHaveBeenCalledWith({ status: 'failed', error_message: 'killed' })
+    expect(filters).toEqual([
+      ['eq', 'id', 4],
+      ['eq', 'status', 'pending'],
+      // Not one „Ponów” reset after the send (60 s margin for the sender's own write).
+      ['lte', 'updated_at', '2026-01-01T00:01:00.000Z'],
+    ])
+  })
+
+  it('does nothing without a share id', async () => {
+    const { supabase, update } = updateSpy()
+
+    await failStillPendingShare(supabase, { data: {} }, 'killed')
+
+    expect(update).not.toHaveBeenCalled()
   })
 })
