@@ -155,6 +155,7 @@ export const config = {
     // (The `.md` alternates are NOT excluded — they rely on middleware's rewrite.)
     // /api/e is the anonymous usage counter: it must not run a session check per
     // event (CPU) and must never see the auth cookie the browser attaches.
-    '/((?!_next/static|_next/image|api/e$|robots\\.txt|sitemap\\.xml|llms\\.txt|\\.well-known/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|avif|woff2?|ttf|otf|eot|map|js)$|sw\\.js).*)',
+    // /api/health is the uptime probe (#374): a guest reaches it with no session check.
+    '/((?!_next/static|_next/image|api/e$|api/health$|robots\\.txt|sitemap\\.xml|llms\\.txt|\\.well-known/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|avif|woff2?|ttf|otf|eot|map|js)$|sw\\.js).*)',
   ],
 }
