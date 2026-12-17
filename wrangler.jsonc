@@ -1,7 +1,12 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "main": "./custom-worker.ts",
-  "name": "zapiszprzepis",
+  // Second Worker, same code and same account. The Worker "zapiszprzepis" has been under an
+  // automated Trust & Safety takedown (workers_takedown_by_script_id, report ff5ee4468b452cb6,
+  // support case 02490659) since 2026-12-16 and no longer runs. The Custom Domain
+  // zapiszprzepis.pl is moved to this Worker so the app is served again. Workers Builds
+  // needs the name here to equal the name of the Worker it deploys.
+  "name": "zapiszprzepis-app",
   "compatibility_date": "2025-05-05",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   // No Smart Placement. It was tried in #464 and measured no win (`cf-placement: local-*`,
