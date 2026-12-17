@@ -35,8 +35,11 @@
   //   0  4  — keep-alive ping, so the project is not paused after a week idle
   //   */5   — failover watchdog: re-send stale pending shares to the secondary
   //           Inngest account (#580 phase 3; off until INNGEST_EVENT_KEY_2 is set)
+  // This branch drops the */5 watchdog: the Workers Free plan allows 5 cron triggers per
+  // account and the blocked Worker "zapiszprzepis" still holds 3 of them. The watchdog does
+  // nothing until INNGEST_EVENT_KEY_2 is set. Restore it once the old Worker's triggers are freed.
   "triggers": {
-    "crons": ["30 3 * * *", "0 4 * * *", "*/5 * * * *"]
+    "crons": ["30 3 * * *", "0 4 * * *"]
   },
   // Daily recipe backup target (custom-worker.ts -> backupToR2). The bucket
   // must exist on the account before deploying — wrangler refuses a binding
