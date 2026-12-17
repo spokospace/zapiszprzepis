@@ -1,5 +1,6 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { detectSourceType } from '@/lib/detect-source-type'
+import { retryDispatchKey } from '@/inngest/dispatch-key'
 import type { FinishContext, ServiceReply } from './mcp/types'
 import { UUID_RE } from './users'
 
@@ -130,6 +131,8 @@ export function buildExtractEvent(payload: RetryPayload) {
       sharedText: payload.sharedText ?? undefined,
       sourceType: detectSourceType(payload.sharedUrl),
       userId: payload.userId,
+      // A retry re-sends a share the function already ran; a key of its own (#380).
+      dispatchKey: retryDispatchKey(payload.shareId),
     },
   }
 }

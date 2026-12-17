@@ -167,7 +167,8 @@ describe('failoverStalePendingShares (#580 phase 3)', () => {
     expect(send?.url).toContain('/e/evt-key-2')
     expect(JSON.parse(String(send?.init?.body))[0]).toMatchObject({
       name: 'recipe/extract',
-      data: { shareId: 7, sourceType: 'youtube', userId: 'u1' },
+      // Its own idempotency key (#380): the primary's run keyed on the bare share id.
+      data: { shareId: 7, sourceType: 'youtube', userId: 'u1', dispatchKey: '7:failover' },
     })
 
     const patch = calls.find((c) => c.init?.method === 'PATCH')

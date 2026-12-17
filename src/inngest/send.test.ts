@@ -26,7 +26,7 @@ describe('sendRecipeExtract — failover to the secondary Inngest account (#580)
     const account = await sendRecipeExtract(data)
 
     expect(account).toBe('primary')
-    expect(primary.send).toHaveBeenCalledWith({ name: 'recipe/extract', data })
+    expect(primary.send).toHaveBeenCalledWith({ name: 'recipe/extract', data: { ...data, dispatchKey: '1' } })
     expect(secondary.send).not.toHaveBeenCalled()
   })
 
@@ -38,7 +38,16 @@ describe('sendRecipeExtract — failover to the secondary Inngest account (#580)
 
     expect(account).toBe('secondary')
     expect(primary.send).toHaveBeenCalledTimes(1)
-    expect(secondary.send).toHaveBeenCalledWith({ name: 'recipe/extract', data })
+    expect(secondary.send).toHaveBeenCalledWith({ name: 'recipe/extract', data: { ...data, dispatchKey: '1' } })
+  })
+
+  it('keys a first dispatch on the share id and keeps a re-send key the caller gave (#380)', async () => {
+    primary.send.mockResolvedValue({ ids: ['e1'] })
+
+    await sendRecipeExtract(data)
+    await sendRecipeExtract({ ...data, dispatchKey: '1:retry:5' })
+
+    expect(primary.send.mock.calls.map(([event]) => event.data.dispatchKey)).toEqual(['1', '1:retry:5'])
   })
 
   it('rethrows the primary error when no secondary account is configured', async () => {

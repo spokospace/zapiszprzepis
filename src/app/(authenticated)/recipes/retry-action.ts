@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { sendRecipeExtract } from '@/inngest/send'
+import { retryDispatchKey } from '@/inngest/dispatch-key'
 import { requireUser } from '@/lib/supabase/server'
 import { detectSourceType } from '@/lib/detect-source-type'
 import { getFullAccess } from '@/lib/full-access'
@@ -88,6 +89,9 @@ export async function retryShare(shareId: number): Promise<void> {
       sharedText: intent.text ?? undefined,
       sourceType: detectSourceType(share.shared_url),
       userId: user.id,
+      // A key of its own: the share's earlier run used the share's key, and the
+      // function skips a key it ran in the last 24 hours (#380).
+      dispatchKey: retryDispatchKey(share.id),
     })
   } catch (error) {
     // Dispatch failed — put the share back to `failed` so it stays visible in
