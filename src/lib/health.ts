@@ -38,7 +38,7 @@ export async function checkHealth(
     if (!dbOk) console.error(`health: Supabase responded ${res.status}`)
   } catch (e) {
     const name = e instanceof Error ? e.name : 'Error'
-    console.error(`health: Supabase unreachable (${name === 'TimeoutError' ? `timeout after ${timeoutMs} ms` : name})`)
+    console.error(`health: Supabase unreachable (${name === 'TimeoutError' ? `timeout after ${timeoutMs} ms` : name})`, e)
   }
 
   const body: HealthBody = {
