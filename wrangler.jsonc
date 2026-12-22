@@ -32,13 +32,14 @@
   // All handled by custom-worker.ts -> scheduled(), dispatched on which fired:
   //   30 3  — dump the recipe tables to R2 (the free Supabase plan has no backups)
   //   0  4  — keep-alive ping, so the project is not paused after a week idle
-  //   */5   — failover watchdog: re-send stale pending shares to the secondary
+  //   */5   — asks for a build when the recipe files are behind the database (needs the secret
+  //           RECIPE_FILES_DEPLOY_HOOK, docs/recipe-files.md), checks each new version once
+  //           (src/lib/post-deploy-check.ts), and re-sends stale pending shares to the secondary
   //           Inngest account (#580 phase 3; off until INNGEST_EVENT_KEY_2 is set)
-  // The */5 watchdog is left out for now: the Workers Free plan allows 5 cron triggers per
-  // account and the blocked Worker "zapiszprzepis" still holds 3 of them. The watchdog does
-  // nothing until INNGEST_EVENT_KEY_2 is set. Restore it once the old Worker's triggers are freed.
+  // The Workers Free plan allows 5 cron triggers per account and the blocked Worker
+  // "zapiszprzepis" still holds 2, so there is no room for a fourth one here.
   "triggers": {
-    "crons": ["30 3 * * *", "0 4 * * *"]
+    "crons": ["30 3 * * *", "0 4 * * *", "*/5 * * * *"]
   },
   // Daily recipe backup target (custom-worker.ts -> backupToR2). The bucket
   // must exist on the account before deploying — wrangler refuses a binding
