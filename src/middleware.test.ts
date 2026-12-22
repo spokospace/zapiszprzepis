@@ -312,6 +312,8 @@ describe('middleware — every route under src/app is gated, public, or delibera
     '/login', '/rejestracja', '/forgot-password', '/auth/confirm', '/auth/callback',
     // Authenticated by their own means (signature, bearer token, dev gate) or anonymous by design.
     '/api/inngest', '/api/inngest-2', '/api/mcp', '/api/dev/login', '/api/e',
+    // Uptime probe (#374), excluded by the matcher like /api/e.
+    '/api/health',
     // Crawler endpoints, excluded by the matcher.
     '/llms.txt', '/.well-known/ai-catalog.json', '/.well-known/ard.json',
     // Targets of the public .md rewrite; they serve the same public data as the page.
