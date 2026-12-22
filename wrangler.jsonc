@@ -1,7 +1,11 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "main": "./custom-worker.ts",
-  "name": "zapiszprzepis",
+  // Not "zapiszprzepis": that Worker has been under an automated Trust & Safety takedown since
+  // 2026-12-16 (workers_takedown_by_script_id, report ff5ee4468b452cb6, case 02490659) and serves
+  // nothing. zapiszprzepis.pl (Custom Domain) points at this one. The name here must equal the
+  // Worker that Workers Builds deploys.
+  "name": "zapiszprzepis-app",
   "compatibility_date": "2025-05-05",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
   // No Smart Placement. It was tried in #464 and measured no win (`cf-placement: local-*`,
@@ -21,7 +25,7 @@
   // The id of the deployed Worker version, read by the guest page cache (src/lib/html-cache.ts)
   // so a page cached before a deploy is never served after it (its /_next/static files are gone).
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
-  // Workers Logs (dashboard → zapiszprzepis → Observability): keeps console output
+  // Workers Logs (dashboard → zapiszprzepis-app → Observability): keeps console output
   // and each request's outcome, so "[auth] getUser failed" lines and requests that
   // hit the CPU limit (error 1102) can be read after the fact, not only live.
   "observability": { "enabled": true },
@@ -30,8 +34,11 @@
   //   0  4  — keep-alive ping, so the project is not paused after a week idle
   //   */5   — failover watchdog: re-send stale pending shares to the secondary
   //           Inngest account (#580 phase 3; off until INNGEST_EVENT_KEY_2 is set)
+  // The */5 watchdog is left out for now: the Workers Free plan allows 5 cron triggers per
+  // account and the blocked Worker "zapiszprzepis" still holds 3 of them. The watchdog does
+  // nothing until INNGEST_EVENT_KEY_2 is set. Restore it once the old Worker's triggers are freed.
   "triggers": {
-    "crons": ["30 3 * * *", "0 4 * * *", "*/5 * * * *"]
+    "crons": ["30 3 * * *", "0 4 * * *"]
   },
   // Daily recipe backup target (custom-worker.ts -> backupToR2). The bucket
   // must exist on the account before deploying — wrangler refuses a binding

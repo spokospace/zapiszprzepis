@@ -33,7 +33,7 @@ Po każdym buildzie `master` (Workers Builds) i po każdej zmianie zmiennej albo
 
 **Jak stosować:**
 - „Zrobione/wdrożone” piszesz dopiero po `✓` ze `pnpm smoke:prod` na produkcji (obok sprawdzenia samej zmiany).
-- Czerwony wynik: Cloudflare → Workers & Pages → zapiszprzepis → **Builds** → **Retry** przy ostatnim buildzie `master` (wgrywa kod i pliki razem; sekrety zostają), potem skrypt jeszcze raz. Token projektu nie ma uprawnień do Builds, więc Retry idzie przez panel (patrz „Dostęp agenta do Cloudflare”).
+- Czerwony wynik: Cloudflare → Workers & Pages → zapiszprzepis-app → **Builds** → **Retry** przy ostatnim buildzie `master` (wgrywa kod i pliki razem; sekrety zostają), potem skrypt jeszcze raz. Token projektu nie ma uprawnień do Builds, więc Retry idzie przez panel (patrz „Dostęp agenta do Cloudflare”).
 - Sekret zmieniaj, gdy żaden build nie trwa, i od razu po nim zrób Retry buildu `master` + `pnpm smoke:prod`.
 - Domyślnie skrypt sprawdza `https://zapiszprzepis.pl` i tak go uruchamiaj. Adresy `workers.dev` i adresy podglądu wersji (`<version>-zapiszprzepis.<subdomain>.workers.dev`) są wyłączone (`workers_dev: false`, `preview_urls: false` w `wrangler.jsonc`, od 2026-12-16, po blokadach Workera zgłaszanych właśnie na adres `workers.dev`), więc nie podawaj ich jako argumentu. Argument służy tylko innemu hostowi, który publicznie serwuje aplikację. Wersji nie da się sprawdzić przed wdrożeniem na produkcję.
 
@@ -51,7 +51,7 @@ Każdy pomiar produkcji, test obciążeniowy, próbę migracji i porównanie roz
 
 ## Dostęp agenta do Cloudflare
 
-Worker `zapiszprzepis` jest na koncie `7a4ca044…` (Szymon.spoko.space). Zanim napiszesz „nie mam dostępu”, uruchom `pnpm exec wrangler whoami` i pokaż wynik.
+Produkcję serwuje Worker **`zapiszprzepis-app`** na koncie `7a4ca044…` (Szymon.spoko.space). Stary Worker `zapiszprzepis` jest od 2026-12-16 zablokowany przez Cloudflare (sprawa 02490659) i niczego nie serwuje: jego wersje i buildy nic nie mówią o produkcji. Zanim napiszesz „nie mam dostępu”, uruchom `pnpm exec wrangler whoami` i pokaż wynik.
 
 **Dlaczego:** ta reguła przez dwa tygodnie twierdziła, że agent nie ma dostępu, choć token projektu działał, więc agenci odsyłali właściciela do panelu bez sprawdzenia (#566). Osobno wtyczka MCP Cloudflare, zalogowana na inne konto, utworzyła bazę D1 na złym koncie i wywaliła build (#636).
 
@@ -60,7 +60,7 @@ Worker `zapiszprzepis` jest na koncie `7a4ca044…` (Szymon.spoko.space). Zanim 
 - **Panel w Claude in Chrome** (zalogowany jako Szymon.spoko.space): to, czego token nie obejmuje, np. Retry buildu, logi Workers Builds, D1. Gdy sesja nie ma Chrome, poproś właściciela.
 - **Wtyczka MCP Cloudflare: nigdy w tym projekcie.** Jest zalogowana na konto cnk.one (`fff59bee…`), nie na konto Workera.
 - `wrangler whoami` pokazuje inne konto albo błąd 10000: sesja nie ma tokenu projektu. To nie znaczy, że dostępu nie ma. Przed każdym zapisem sprawdź, czy konto to `7a4ca044…`.
-- Deploy kodu tylko przez Workers Builds z `master`. Nie deployuj z tej maszyny.
+- Deploy kodu tylko przez Workers Builds z `master` do `zapiszprzepis-app`. Nie deployuj z tej maszyny. Po merge sprawdź na commicie check „Workers Builds: zapiszprzepis-app” i czy `https://zapiszprzepis.pl/recipe-files-version.json` ma dzisiejszą datę. 2026-12-22 zielony check starego Workera wyglądał jak wdrożenie, a produkcja stała na wersji z 17.12.
 - `wrangler.jsonc` ma `vars` bez `keep_vars`, więc zwykła zmienna dodana w panelu znika przy najbliższym buildzie. Trwały przełącznik to wpis w `vars` (PR) albo sekret (`wrangler secret put`).
 
 ## Skeleton (`loading.tsx`) zawsze zgadza się z układem strony
