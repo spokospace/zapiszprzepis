@@ -24,7 +24,11 @@ import { classifyAttempts, classifyRecipeSample, sampleRecipePaths, type Attempt
 // Run after every deploy and every secret change:
 //
 //   pnpm smoke:prod                         # https://zapiszprzepis.pl
-//   pnpm smoke:prod https://<version>.workers.dev
+//
+// The workers.dev address and the per-version preview addresses are switched off
+// (`workers_dev: false`, `preview_urls: false` in wrangler.jsonc), so they cannot be
+// passed as the argument any more. The argument is only for another host that serves
+// the app publicly; a candidate version cannot be checked before it is promoted.
 //
 // Exits 1 when a page or a file hard-fails, so it can gate a script.
 

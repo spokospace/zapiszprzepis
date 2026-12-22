@@ -35,7 +35,7 @@ Po każdym buildzie `master` (Workers Builds) i po każdej zmianie zmiennej albo
 - „Zrobione/wdrożone” piszesz dopiero po `✓` ze `pnpm smoke:prod` na produkcji (obok sprawdzenia samej zmiany).
 - Czerwony wynik: Cloudflare → Workers & Pages → zapiszprzepis → **Builds** → **Retry** przy ostatnim buildzie `master` (wgrywa kod i pliki razem; sekrety zostają), potem skrypt jeszcze raz. Token projektu nie ma uprawnień do Builds, więc Retry idzie przez panel (patrz „Dostęp agenta do Cloudflare”).
 - Sekret zmieniaj, gdy żaden build nie trwa, i od razu po nim zrób Retry buildu `master` + `pnpm smoke:prod`.
-- Dowolny adres jako argument: `pnpm smoke:prod https://<version>-zapiszprzepis.<subdomain>.workers.dev`.
+- Domyślnie skrypt sprawdza `https://zapiszprzepis.pl` i tak go uruchamiaj. Adresy `workers.dev` i adresy podglądu wersji (`<version>-zapiszprzepis.<subdomain>.workers.dev`) są wyłączone (`workers_dev: false`, `preview_urls: false` w `wrangler.jsonc`, od 2026-12-16, po blokadach Workera zgłaszanych właśnie na adres `workers.dev`), więc nie podawaj ich jako argumentu. Argument służy tylko innemu hostowi, który publicznie serwuje aplikację. Wersji nie da się sprawdzić przed wdrożeniem na produkcję.
 
 ## Wyniki testów zapisuj na bieżąco w `docs/test-results.md`
 

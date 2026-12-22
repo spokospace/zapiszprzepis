@@ -32,6 +32,10 @@ describe('middleware config.matcher — crawler endpoints bypass the gate', () =
     expect(re.test('/api/e')).toBe(false)
     expect(re.test('/api/events')).toBe(true)
   })
+  it('does NOT match /api/health, the uptime probe (#374): no session check, no /login', () => {
+    expect(re.test('/api/health')).toBe(false)
+    expect(re.test('/api/healthz')).toBe(true)
+  })
   it('still matches app pages that must pass through the gate', () => {
     expect(re.test('/przepisy/obiady')).toBe(true)
     expect(re.test('/ulubione')).toBe(true)

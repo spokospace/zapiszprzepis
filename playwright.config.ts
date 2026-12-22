@@ -12,6 +12,7 @@ const LAYOUT = /(recipe-layout|recipe-list-bar)\.spec\.ts/
 // Needs a production server (see the spec): `next dev` does not prefetch loading.tsx.
 const SKELETON = /(recipe|search)-skeleton\.spec\.ts/
 const IMAGE_ALLOWLIST = /image-optimizer-allowlist\.spec\.ts/
+const HEALTH = /health-endpoint\.spec\.ts/
 
 export default defineConfig({
   testDir: './e2e',
@@ -31,7 +32,7 @@ export default defineConfig({
     },
     {
       name: 'chromium',
-      testIgnore: [REFLOW, PHONE, LAYOUT, SKELETON, IMAGE_ALLOWLIST],
+      testIgnore: [REFLOW, PHONE, LAYOUT, SKELETON, IMAGE_ALLOWLIST, HEALTH],
       use: {
         ...devices['Desktop Chrome'],
         storageState: 'e2e/.auth/user.json',
@@ -42,6 +43,11 @@ export default defineConfig({
     {
       name: 'image-allowlist',
       testMatch: IMAGE_ALLOWLIST,
+    },
+    // Uptime probe (#374): guest requests through the real routing, no sign-in.
+    {
+      name: 'health',
+      testMatch: HEALTH,
     },
     // Layout checks: no password sign-in, so no dependency on the setup project.
     {
