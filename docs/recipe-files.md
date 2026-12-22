@@ -18,7 +18,7 @@ Po 12 buildach w ciągu doby kolejna zmiana czeka do północy UTC albo do ręcz
 Pliki przepisów powstają z bazy podczas builda. Jeśli lista przepisów się nie wczyta albo wyeksportuje się mniej niż 90% przepisów, `scripts/export-recipe-files.mjs` kończy się błędem i build pada. Workers Builds niczego wtedy nie wdraża, więc na produkcji zostaje ostatnia dobra wersja. Wcześniej skrypt wypisywał „skipped” i build przechodził bez plików; 2026-11-11 przy zablokowanym Supabase (402) dało to 404 na każdym przepisie, bo Worker też nie mógł ich wyrenderować.
 
 - CI (`.github/workflows/ci.yml`) nie ma bazy, więc ustawia `RECIPE_FILES_EXPORT=skip`: build bez plików przepisów, tylko do pomiaru Workera. Nigdy nie ustawiaj tego w Workers Builds.
-- Gdy produkcja już straciła pliki: Cloudflare → Workers & Pages → zapiszprzepis → Deployments → **Rollback** przy ostatniej dobrej wersji (token projektu nie ma do tego uprawnień). Wersja zawiera swoje pliki, więc przepisy wracają od razu.
+- Gdy produkcja już straciła pliki: Cloudflare → Workers & Pages → zapiszprzepis-app → Deployments → **Rollback** przy ostatniej dobrej wersji (token projektu nie ma do tego uprawnień). Wersja zawiera swoje pliki, więc przepisy wracają od razu.
 - Przed scaleniem czegokolwiek do `master` sprawdź, czy Supabase odpowiada; każde scalenie to build produkcji.
 
 ## Automatyczna kontrola po wdrożeniu
