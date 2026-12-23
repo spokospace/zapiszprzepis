@@ -1,4 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { readdirSync } from 'node:fs'
+import path from 'node:path'
 import { NextRequest, NextResponse } from 'next/server'
 
 // updateSession normally refreshes the Supabase cookie; here it just returns a
@@ -9,6 +11,7 @@ vi.mock('@/lib/supabase/proxy', () => ({
 
 import { middleware, config } from './middleware'
 import { updateSession } from '@/lib/supabase/proxy'
+import { isPublicRoute, PRIVATE_ROUTE_PREFIXES } from '@/lib/routes'
 
 function get(path: string) {
   return new NextRequest(`http://localhost${path}`)
@@ -108,9 +111,9 @@ describe('middleware — E01-S09 public category listing /przepisy/{kategoria}',
     expect(res.headers.get('location')).toBeNull()
   })
 
-  it('still sends a guest on the bare /przepisy to /login', async () => {
+  it('lets a guest on the bare /przepisy (no such page) through to the 404, not /login (#795)', async () => {
     const res = await middleware(get('/przepisy'))
-    expect(res.headers.get('location')).toBe('http://localhost/login?next=%2Fprzepisy')
+    expect(res.headers.get('location')).toBeNull()
   })
 })
 
@@ -239,5 +242,124 @@ describe('middleware — a session check that could not decide is not a guest', 
     } as never)
     const res = await middleware(get('/powiadomienia'))
     expect(res.headers.get('location')).toBe('http://localhost/login?next=%2Fpowiadomienia')
+  })
+})
+
+// #795: a guest is sent to /login only from a signed-in-only screen. Anything else
+// passes through, so an address that does not exist gets the 404 page.
+describe('middleware — guest on an unknown address gets the 404, not /login', () => {
+  beforeEach(() => vi.clearAllMocks())
+
+  it.each(['/zupelnie/nieznany', '/nie-ma-takiej-strony', '/adminx', '/recipesy', '/ulubionee', '/przepis/a/b/c', '/u'])(
+    'lets a guest through on %s (no route: Next.js answers 404)',
+    async (path) => {
+      const res = await middleware(get(path))
+      expect(res.headers.get('location')).toBeNull()
+      expect(res.status).toBe(200)
+    },
+  )
+
+  // /recipes/{slug} (one segment) is the legacy recipe URL, 301'd to /przepis/{slug} above.
+  it.each(PRIVATE_ROUTE_PREFIXES.flatMap((prefix) => [prefix, `${prefix}/`, `${prefix}/a/b`, ...(prefix === '/recipes' ? [] : [`${prefix}/cokolwiek`])]))(
+    'sends a guest from %s to /login?next=…',
+    async (path) => {
+      const res = await middleware(get(path))
+      expect(res.headers.get('location')).toBe(`http://localhost/login?next=${encodeURIComponent(path)}`)
+    },
+  )
+
+  it('keeps the query string in next=', async () => {
+    const res = await middleware(get('/recipes?category=zupy'))
+    expect(res.headers.get('location')).toBe(`http://localhost/login?next=${encodeURIComponent('/recipes?category=zupy')}`)
+  })
+
+  // Spellings a router might resolve to a private screen: the gate normalizes
+  // before matching, and only ever toward "private".
+  it.each(['/ADMIN', '/Admin/role', '/%61dmin', '/%61dmin/uzytkownicy', '/admin%2Frole', '//admin', '/ulubione//', '/%E0%A4%A'])(
+    'treats the spelling trick %s as private (guest → /login)',
+    async (path) => {
+      const res = await middleware(get(path))
+      expect(res.headers.get('location')).toMatch(/^http:\/\/localhost\/login\?next=/)
+    },
+  )
+
+  it('leaves a signed-in user on an unknown address alone', async () => {
+    vi.mocked(updateSession).mockResolvedValueOnce({ response: NextResponse.next(), user: { id: 'u1' } } as never)
+    const res = await middleware(get('/zupelnie/nieznany'))
+    expect(res.headers.get('location')).toBeNull()
+  })
+
+  it.each(['/', '/szukaj', '/przepis/sernik', '/przepisy/zupy', '/u/kasia', '/wyswietlanie', '/regulamin', '/login'])(
+    'still lets a guest open the public %s',
+    async (path) => {
+      const res = await middleware(get(path))
+      expect(res.headers.get('location')).toBeNull()
+    },
+  )
+})
+
+// The guard against a forgotten private folder (#795): every page and route
+// handler under src/app is opened as a guest. If the guest is not sent to /login,
+// the route must be public (isPublicRoute) or listed below as deliberately open.
+// A new signed-in-only folder that is missing from PRIVATE_ROUTE_PREFIXES fails here.
+describe('middleware — every route under src/app is gated, public, or deliberately open', () => {
+  const APP_DIR = path.resolve(__dirname, 'app')
+  const matcher = new RegExp(`^${config.matcher[0]}$`)
+
+  /** Routes a guest reaches on purpose although they are not in isPublicRoute. */
+  const GUEST_OPEN = new Set([
+    // Auth screens and links (the middleware's own pass-throughs).
+    '/login', '/rejestracja', '/forgot-password', '/auth/confirm', '/auth/callback',
+    // Authenticated by their own means (signature, bearer token, dev gate) or anonymous by design.
+    '/api/inngest', '/api/inngest-2', '/api/mcp', '/api/dev/login', '/api/e',
+    // Uptime probe (#374), excluded by the matcher like /api/e.
+    '/api/health',
+    // Crawler endpoints, excluded by the matcher.
+    '/llms.txt', '/.well-known/ai-catalog.json', '/.well-known/ard.json',
+    // Targets of the public .md rewrite; they serve the same public data as the page.
+    '/przepis/x/md', '/przepisy/x/md',
+  ])
+
+  /** URL of every page.tsx / route.ts, with dynamic segments filled in. */
+  function routeUrls(dir: string, segments: string[] = []): string[] {
+    const urls: string[] = []
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      if (entry.isDirectory()) {
+        const name = entry.name
+        if (name.startsWith('_') || name.startsWith('@')) continue // private folders, parallel slots
+        const segment = /^\(.*\)$/.test(name) ? null // route group: no URL segment
+          : /^\[\[?\.\.\./.test(name) ? 'x/y' // catch-all
+            : /^\[.*\]$/.test(name) ? 'x' // dynamic
+              : name
+        urls.push(...routeUrls(path.join(dir, name), segment === null ? segments : [...segments, segment]))
+      } else if (/^(page|route)\.(tsx?|jsx?)$/.test(entry.name)) {
+        urls.push('/' + segments.join('/'))
+      }
+    }
+    return urls
+  }
+
+  const urls = [...new Set(routeUrls(APP_DIR))].sort()
+
+  it('finds the app routes (sanity check of the walker)', () => {
+    expect(urls).toEqual(expect.arrayContaining(['/', '/ulubione', '/recipes', '/admin', '/admin/uzytkownicy/x', '/dodaj', '/przepis/x']))
+  })
+
+  it.each(urls)('%s', async (url) => {
+    let reachesGuest = true
+    if (matcher.test(url)) {
+      const res = await middleware(get(url))
+      reachesGuest = !res.headers.get('location')?.startsWith('http://localhost/login')
+    }
+    if (reachesGuest) {
+      expect(
+        isPublicRoute(url) || GUEST_OPEN.has(url),
+        `${url} lets a guest through but is neither public nor in GUEST_OPEN — add its folder to PRIVATE_ROUTE_PREFIXES in src/lib/routes.ts`,
+      ).toBe(true)
+    }
+  })
+
+  it('lists no stale entries in GUEST_OPEN', () => {
+    for (const url of GUEST_OPEN) expect(urls, url).toContain(url)
   })
 })

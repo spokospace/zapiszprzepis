@@ -94,6 +94,57 @@ export function isPublicRoute(pathname: string): boolean {
 }
 
 /**
+ * Top-level folders under src/app whose screens need a session (#795). The
+ * middleware sends a guest to /login only on these (and their subpaths); any
+ * other non-public path passes through so Next.js answers it — the 404 page for
+ * an address that does not exist, instead of a detour through /login.
+ * `src/middleware.test.ts` walks src/app and fails when a route a guest could
+ * reach is neither here, nor public, nor on its explicit guest-open list.
+ */
+export const PRIVATE_ROUTE_PREFIXES: readonly string[] = [
+  '/admin',
+  '/api',
+  '/dodaj',
+  '/powiadomienia',
+  '/recipes',
+  '/reset-password',
+  '/settings',
+  '/share',
+  '/ulubione',
+  '/witaj',
+]
+
+/**
+ * The path as Next.js could route it, for the private-prefix check only:
+ * percent-decoded, lower-cased, repeated slashes collapsed, trailing slashes
+ * dropped. Every step can only make a path match a prefix more often, never
+ * less, so a spelling trick (`/%61dmin`, `/ADMIN`, `//admin/`) still lands on
+ * /login. A malformed escape returns null, which callers treat as private.
+ */
+function normalizeForGate(pathname: string): string | null {
+  let path: string
+  try {
+    path = decodeURIComponent(pathname)
+  } catch {
+    return null
+  }
+  path = path.toLowerCase().replace(/\/+/g, '/')
+  return path.length > 1 ? path.replace(/\/+$/, '') : path
+}
+
+/**
+ * True when `pathname` is a signed-in-only screen (#795): one of
+ * PRIVATE_ROUTE_PREFIXES or anything under it, matched on a segment boundary
+ * (`/admin`, `/admin/role` — not `/adminx`, which matches no route and gets the
+ * 404). A path that cannot be decoded counts as private.
+ */
+export function isPrivateRoute(pathname: string): boolean {
+  const path = normalizeForGate(pathname)
+  if (path === null) return true
+  return PRIVATE_ROUTE_PREFIXES.some((prefix) => path === prefix || path.startsWith(prefix + '/'))
+}
+
+/**
  * Display preferences (text size) — public on purpose: it's an accessibility
  * affordance (the A / A+ / A++ control) a guest, above all a first-time older
  * visitor, must be able to reach without getting through the sign-in screen first.
