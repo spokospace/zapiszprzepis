@@ -23,7 +23,15 @@ Without the secrets below nothing is sent and the jobs behave as before.
    pnpm exec wrangler secret put HEARTBEAT_URL_BACKUP
    ```
 
-3. Check the next 03:30 and 04:00 UTC runs show up in the monitor.
+   Do this only while no build is running. Each `secret put` deploys a new Worker version
+   (2026-10-22: a secret write did this and production served HTML pointing at missing
+   `/_next/static` files, with no CSS and a `ChunkLoadError`), so after the last `secret put`:
+
+3. In Cloudflare → Workers & Pages → zapiszprzepis-app → **Builds**, **Retry** the last
+   `master` build (it uploads code and static files together; secrets stay), then run
+   `pnpm smoke:prod`. Exit 1 means production is broken: Retry again and re-run it. See
+   `CLAUDE.md`, "Po każdym deployu i każdej zmianie sekretu".
+4. Check the next 03:30 and 04:00 UTC runs show up in the monitor.
 
 ## What a ping contains
 
