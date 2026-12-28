@@ -25,6 +25,20 @@ The project has exactly one GitHub account, `spokospace`: owner, author of every
 - Merge (squash) when both hold: the validation gate — `pnpm typecheck`, `pnpm lint`, `pnpm test` — passes on the PR head merged with the current `master`, and the PR's **`CI` check** (GitHub Actions, `.github/workflows/ci.yml`) is green on the current head. `CI` runs the same three commands plus the OpenNext Worker build and the Worker size check (`pnpm measure:worker`, fails above 2900 KiB gzipped; the free-plan limit is 3 MiB). It is the only check a PR has: Workers Builds runs only on `master` (preview builds for PR branches are off to save Cloudflare build minutes). After merging, confirm the `master` build passed (`SDLC.md`). Manual QA (`needs-qa`) is advisory for this account; this rule overrides the QA gate in `SDLC.md`. Note on the PR that it merged on green tests without manual QA.
 - Still never merge: a draft, a PR with a merge conflict, a PR whose `CI` check is red or still running, a PR labeled `do-not-merge` / `blocked`, or one whose description or runbook requires a manual production step first (e.g. a migration applied through the Management API) until the owner confirms that step is done. `master` has no branch protection, so GitHub does not enforce the `CI` check; this rule and the merge skills do.
 
+## Small slices, one change at a time
+
+Work goes out in small slices, and each slice is merged as soon as it is green. Only one change is in progress in this repository at a time, across all Claude sessions and the Paperclip agent `dev-zapiszprzepis`.
+
+**Why:** Owner, 2026-12-28: „musimy pracować zawsze na drobnych slices i od razu je mergować, aby nie robić konfliktów, trzeba ustawić odpowiednie flow, aby nie zaczynać zmian w 20 sesjach, bo przy tej stronie może to generować później więcej problemów”.
+
+**How to apply:**
+- **Before the first edit** run `gh pr list --state open` and `gh issue list --label in-progress`. If a PR is active (not from Renovate, not labeled `needs-human`, `do-not-merge` or `stale`) or an issue is claimed, finish and merge that first, or tell the owner and wait. Reading, planning and reviewing are always fine. Exception: a fix for broken production.
+- **One slice = one PR:** at most 10 files and about 200 changed lines without tests and generated files. It works on its own and can go to production at once, because a merge to `master` deploys. Split a bigger issue into a checklist in an issue comment; every PR says `Refs #N`, the last one `Closes #N`.
+- **Always branch from fresh `origin/master`**, never from an unmerged branch. Merge `origin/master` in again before the push.
+- **Merge the same day**, by the rule in "One account" above, then remove the branch and the worktree. Do not start the next slice before the previous one is merged.
+- A PR that has to wait for the owner gets `needs-human` and a comment with the one decision it waits for. Do not build further work on top of it.
+- **The Paperclip queue** (label `paperclip-implement`) follows the same rule: it waits while any active PR is open, so a forgotten laptop PR stops the agent. An issue labeled `paperclip-implement` or `implementation-queued` belongs to the agent; do not start it on the laptop.
+
 ## Po każdym deployu i każdej zmianie sekretu: `pnpm smoke:prod`
 
 Po każdym buildzie `master` (Workers Builds) i po każdej zmianie zmiennej albo sekretu Workera (panel Cloudflare, `wrangler secret put`) uruchom `pnpm smoke:prod`. Skrypt otwiera publiczne strony produkcji i sprawdza, czy każdy plik `/_next/static` (CSS, JS, fonty), do którego się odwołują, zwraca 200. Potem otwiera 30 losowych przepisów po jednym razie, bez ponawiania, i kończy się błędem, gdy więcej niż jeden się nie otworzy. Exit 1 = produkcja jest zepsuta.
