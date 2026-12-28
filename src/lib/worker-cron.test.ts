@@ -53,6 +53,58 @@ describe('keepDatabaseAwake', () => {
   })
 })
 
+describe('cron heartbeats (#374)', () => {
+  const PING = 'https://hc-ping.com/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+
+  /** Routes Supabase calls to `supabase`, everything else (the monitor) to `monitor`. */
+  function route(supabase: () => Response | Promise<Response>) {
+    const monitor = vi.fn().mockResolvedValue(new Response('OK'))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((url: string, init?: RequestInit) =>
+        url.startsWith(SUPABASE_URL) ? supabase() : monitor(url, init),
+      ),
+    )
+    return monitor
+  }
+
+  it('keep-alive pings the monitor on success and /fail when the database does not answer', async () => {
+    const good = route(() => jsonResponse([]))
+    await keepDatabaseAwake(env({ HEARTBEAT_URL_KEEP_ALIVE: PING }))
+    expect(good.mock.calls.map((c) => c[0])).toEqual([PING])
+
+    const bad = route(() => new Response('', { status: 503 }))
+    await keepDatabaseAwake(env({ HEARTBEAT_URL_KEEP_ALIVE: PING }))
+    expect(bad.mock.calls.map((c) => c[0])).toEqual([`${PING}/fail`])
+
+    const down = route(() => Promise.reject(new TypeError('network')))
+    await expect(keepDatabaseAwake(env({ HEARTBEAT_URL_KEEP_ALIVE: PING }))).resolves.toBeUndefined()
+    expect(down.mock.calls.map((c) => c[0])).toEqual([`${PING}/fail`])
+  })
+
+  it('backup pings ok after the object is written, /fail when it fails or is skipped', async () => {
+    const { bucket, put } = bucketSpy()
+    const good = route(() => jsonResponse([]))
+    await backupToR2(env({ SUPABASE_SERVICE_ROLE_KEY: 'service-key', BACKUPS: bucket, HEARTBEAT_URL_BACKUP: PING }))
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(good.mock.calls.map((c) => c[0])).toEqual([PING])
+
+    const bad = route(() => new Response('', { status: 500 }))
+    await backupToR2(env({ SUPABASE_SERVICE_ROLE_KEY: 'service-key', BACKUPS: bucket, HEARTBEAT_URL_BACKUP: PING }))
+    expect(bad.mock.calls.map((c) => c[0])).toEqual([`${PING}/fail`])
+
+    const skipped = route(() => jsonResponse([]))
+    await backupToR2(env({ BACKUPS: bucket, HEARTBEAT_URL_BACKUP: PING }))
+    expect(skipped.mock.calls.map((c) => c[0])).toEqual([`${PING}/fail`])
+  })
+
+  it('does not ping when no URL is configured', async () => {
+    const monitor = route(() => jsonResponse([]))
+    await keepDatabaseAwake(env())
+    expect(monitor).not.toHaveBeenCalled()
+  })
+})
+
 describe('backupToR2', () => {
   it('writes both tables under a dated key', async () => {
     vi.stubGlobal(
