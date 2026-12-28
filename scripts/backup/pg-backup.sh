@@ -40,11 +40,13 @@ export AWS_RESPONSE_CHECKSUM_VALIDATION=when_required
 export AWS_ENDPOINT_URL="https://${R2_ACCOUNT_ID}.r2.cloudflarestorage.com"
 
 dump="$work/zapiszprzepis-${stamp}.dump"
-echo "backup: dumping schemas public and auth"
+echo "backup: dumping schemas public and auth with $(pg_dump --version)"
 pg_dump "$BACKUP_DATABASE_URL" --format=custom --schema=public --schema=auth \
   --no-owner --no-privileges --file="$dump"
 
-# Exact counts, taken right after the dump (a count is not part of the dump's snapshot).
+# Exact counts, taken right after the dump (a count is not part of the dump's snapshot). The
+# repository is public, so per-table row counts (accounts, sessions...) go only to the manifest in
+# R2, never to the log.
 tables="$(psql "$BACKUP_DATABASE_URL" --no-psqlrc --tuples-only --no-align --command \
   "select schemaname || '.' || tablename from pg_tables where schemaname in ('public','auth') order by 1")"
 [ -n "$tables" ] || { echo "backup: FAILED - no tables found in public or auth" >&2; exit 1; }
@@ -56,8 +58,8 @@ while IFS= read -r table; do
   n="$(psql "$BACKUP_DATABASE_URL" --no-psqlrc --tuples-only --no-align --command \
     "select count(*) from \"${schema}\".\"${name}\"")"
   printf '%s\t%s\n' "$table" "$n" >> "$counts"
-  echo "backup: rows ${table}=${n}"
 done <<< "$tables"
+echo "backup: counted $(wc -l < "$counts" | tr -d ' ') tables"
 
 # An empty recipes table is far likelier a wrong database than an empty app.
 recipes="$(awk -F'\t' '$1 == "public.recipes" {print $2}' "$counts")"
