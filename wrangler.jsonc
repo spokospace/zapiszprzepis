@@ -1,27 +1,43 @@
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "main": "./custom-worker.ts",
-  "name": "zapiszprzepis",
+  // Not "zapiszprzepis": that Worker has been under an automated Trust & Safety takedown since
+  // 2026-12-16 (workers_takedown_by_script_id, report ff5ee4468b452cb6, case 02490659) and serves
+  // nothing. zapiszprzepis.pl (Custom Domain) points at this one. The name here must equal the
+  // Worker that Workers Builds deploys.
+  "name": "zapiszprzepis-app",
   "compatibility_date": "2025-05-05",
   "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
-  // Smart Placement (#464 item 1): a recipe render makes ~a dozen round trips to Supabase
-  // while the Worker runs at the edge, far from the DB. "smart" lets Cloudflare place the
-  // Worker close to the DB so each round trip is cheaper — it helps every DB-chatty route,
-  // not just the recipe page. Provisional: keep it only if the before/after TTFB measurement
-  // in #464 shows a win for this Supabase region; revert the key if it does not help.
-  "placement": { "mode": "smart" },
+  // No Smart Placement. It was tried in #464 and measured no win (`cf-placement: local-*`,
+  // see #464 / #545), and on 2026-12-15 at 00:54 UTC the Worker stopped starting at all on
+  // every version (error 1101, not even the cron ran) right after Cloudflare re-analysed its
+  // placement. A deploy without the key resets the Worker to the default (run at the edge
+  // where the request lands). Do not add "placement" back without a measured gain.
+  // No public workers.dev address, neither the production one nor the *-zapiszprzepis preview
+  // ones. The app is served only on its own domain (zapiszprzepis.pl, a Custom Domain set in
+  // the dashboard). Right after the deploys on 2026-12-15 (00:54 UTC) and 2026-12-16 (11:54 UTC)
+  // an automated "Network" abuse report named only the workers.dev URL and Cloudflare took
+  // the whole Worker down (workers_takedown_by_script_id; reports 690dc67138b77b21 and
+  // ff5ee4468b452cb6, case 02490659). A deploy without these keys turns workers.dev back on
+  // (the default), so keep both here.
+  "workers_dev": false,
+  "preview_urls": false,
   // The id of the deployed Worker version, read by the guest page cache (src/lib/html-cache.ts)
   // so a page cached before a deploy is never served after it (its /_next/static files are gone).
   "version_metadata": { "binding": "CF_VERSION_METADATA" },
-  // Workers Logs (dashboard → zapiszprzepis → Observability): keeps console output
+  // Workers Logs (dashboard → zapiszprzepis-app → Observability): keeps console output
   // and each request's outcome, so "[auth] getUser failed" lines and requests that
   // hit the CPU limit (error 1102) can be read after the fact, not only live.
   "observability": { "enabled": true },
   // All handled by custom-worker.ts -> scheduled(), dispatched on which fired:
   //   30 3  — dump the recipe tables to R2 (the free Supabase plan has no backups)
   //   0  4  — keep-alive ping, so the project is not paused after a week idle
-  //   */5   — failover watchdog: re-send stale pending shares to the secondary
+  //   */5   — asks for a build when the recipe files are behind the database (needs the secret
+  //           RECIPE_FILES_DEPLOY_HOOK, docs/recipe-files.md), checks each new version once
+  //           (src/lib/post-deploy-check.ts), and re-sends stale pending shares to the secondary
   //           Inngest account (#580 phase 3; off until INNGEST_EVENT_KEY_2 is set)
+  // The Workers Free plan allows 5 cron triggers per account and the blocked Worker
+  // "zapiszprzepis" still holds 2, so there is no room for a fourth one here.
   "triggers": {
     "crons": ["30 3 * * *", "0 4 * * *", "*/5 * * * *"]
   },

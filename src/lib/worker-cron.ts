@@ -6,6 +6,7 @@
 // bundled into the Worker entrypoint, outside the Next.js request path.
 
 import { failoverDispatchKey } from '../inngest/dispatch-key'
+import { pingHeartbeat } from './heartbeat'
 import { fetchFirecrawlLimit } from './api-limits'
 import {
   accessToken,
@@ -57,6 +58,10 @@ export type CronEnv = {
   // Workers Builds deploy hook; the URL is the credential. Absent = recipe files refresh only
   // with a code build.
   RECIPE_FILES_DEPLOY_HOOK?: string
+  // Heartbeat ping URLs (src/lib/heartbeat.ts, #374), e.g. Healthchecks.io check URLs; the
+  // URL is the credential, so set them with `wrangler secret put`. Absent = no heartbeat.
+  HEARTBEAT_URL_KEEP_ALIVE?: string
+  HEARTBEAT_URL_BACKUP?: string
   // Static assets binding, for the content version the deployed recipe files hold.
   ASSETS?: { fetch(url: string): Promise<Response> }
 }
@@ -76,15 +81,19 @@ export function restBase(env: Pick<CronEnv, 'NEXT_PUBLIC_SUPABASE_URL'>): string
  * `auth.uid()` is null here), so the 200 is the signal, not the payload.
  */
 export async function keepDatabaseAwake(env: CronEnv): Promise<void> {
-  const res = await fetch(`${restBase(env)}/rest/v1/recipes?select=id&limit=1`, {
-    headers: restHeaders(env.NEXT_PUBLIC_SUPABASE_ANON_KEY),
-  })
-
-  if (!res.ok) {
-    console.error(`keep-alive: Supabase responded ${res.status}`)
-    return
+  let reached = false
+  try {
+    const res = await fetch(`${restBase(env)}/rest/v1/recipes?select=id&limit=1`, {
+      headers: restHeaders(env.NEXT_PUBLIC_SUPABASE_ANON_KEY),
+    })
+    reached = res.ok
+    if (!reached) console.error(`keep-alive: Supabase responded ${res.status}`)
+  } catch (e) {
+    console.error(`keep-alive: failed — ${e instanceof Error ? e.message : String(e)}`)
   }
-  console.log('keep-alive: Supabase database reached')
+
+  if (reached) console.log('keep-alive: Supabase database reached')
+  await pingHeartbeat('keep-alive', env.HEARTBEAT_URL_KEEP_ALIVE, reached ? 'ok' : 'fail')
 }
 
 async function fetchAllRows(base: string, key: string, table: string): Promise<unknown[]> {
@@ -121,6 +130,8 @@ export async function backupToR2(env: CronEnv): Promise<void> {
 
   if (!key || !bucket) {
     console.error('backup: skipped — SUPABASE_SERVICE_ROLE_KEY or the BACKUPS binding is missing')
+    // A backup that did not run is a failed backup, not a quiet day.
+    await pingHeartbeat('backup', env.HEARTBEAT_URL_BACKUP, 'fail')
     return
   }
 
@@ -140,8 +151,10 @@ export async function backupToR2(env: CronEnv): Promise<void> {
 
     const counts = BACKUP_TABLES.map((t) => `${t}=${tables[t].length}`).join(' ')
     console.log(`backup: wrote ${objectKey} (${counts})`)
+    await pingHeartbeat('backup', env.HEARTBEAT_URL_BACKUP, 'ok')
   } catch (e) {
     console.error(`backup: failed — ${e instanceof Error ? e.message : String(e)}`)
+    await pingHeartbeat('backup', env.HEARTBEAT_URL_BACKUP, 'fail')
   }
 }
 

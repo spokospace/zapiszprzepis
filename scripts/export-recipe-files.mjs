@@ -209,7 +209,10 @@ export function writeContentVersion(version, day = null, root = process.cwd()) {
 }
 
 function supabase() {
-  if (!process.env.NEXT_PUBLIC_SUPABASE_URL && existsSync('.env.local')) process.loadEnvFile('.env.local')
+  // `next build` reads .env.production for itself only; this script runs afterwards in a clean shell.
+  for (const file of ['.env.local', '.env.production']) {
+    if (!process.env.NEXT_PUBLIC_SUPABASE_URL && existsSync(file)) process.loadEnvFile(file)
+  }
   const key = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
   return { url: process.env.NEXT_PUBLIC_SUPABASE_URL, headers: { apikey: key, Authorization: `Bearer ${key}` } }
 }
