@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { readdirSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { NextRequest, NextResponse } from 'next/server'
 
@@ -361,5 +361,24 @@ describe('middleware — every route under src/app is gated, public, or delibera
 
   it('lists no stale entries in GUEST_OPEN', () => {
     for (const url of GUEST_OPEN) expect(urls, url).toContain(url)
+  })
+})
+
+// The walker above only sees folders under src/app. A rewrite maps a second
+// address onto a route: the gate checks the address the guest typed, so a rewrite
+// from an ungated address to a signed-in-only screen would open that screen (#795).
+describe('middleware — no rewrite can reach a route past the guest gate', () => {
+  it('next.config.ts declares no rewrites', () => {
+    const source = readFileSync(path.resolve(__dirname, '..', 'next.config.ts'), 'utf8')
+    expect(
+      source,
+      'next.config.ts gained rewrites: gate every source that leads to a signed-in-only route, then cover it here',
+    ).not.toMatch(/\brewrites\b/)
+  })
+
+  it('the middleware rewrites only the public .md alternates', () => {
+    const source = readFileSync(path.resolve(__dirname, 'middleware.ts'), 'utf8')
+    expect(source.match(/NextResponse\.rewrite\(/g)).toHaveLength(1)
+    expect(source).toContain('NextResponse.rewrite(new URL(mdTarget + search, request.url))')
   })
 })
