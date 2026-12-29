@@ -269,8 +269,9 @@ type PendingShareRow = {
  * the primary Inngest account while its run never starts — the account is over
  * its plan limit. The send succeeded, so nothing failed over, and the share sits
  * `pending`. This finds shares that went to the primary and have been pending
- * longer than the window, and re-sends them to the secondary account by POSTing
- * the event to Inngest's event API directly.
+ * longer than the window, of users none of whose shares changed within it, and
+ * re-sends them to the secondary account by POSTing the event to Inngest's event
+ * API directly.
  *
  * Raw fetch, not the Inngest SDK: the SDK would bundle a second copy into the
  * Worker (the size cap is tight), and it is no help anyway when the account it
@@ -307,8 +308,30 @@ export async function failoverStalePendingShares(env: CronEnv, now: Date = new D
       return
     }
 
+    // A share can also be pending because it waits its turn: the function runs at
+    // most 2 extractions of one user at once (#380), and Inngest's own retries
+    // leave a share pending between attempts. Neither is a throttled account, and
+    // a re-send would pay for a second run. So a user whose shares still change
+    // (one completed, failed, was added or was retried within the window) is left
+    // alone: the primary is working through that queue. Any change counts, also
+    // the owner reading a notification; that only delays a real failover by one
+    // window.
+    const userIds = [...new Set(rows.map((row) => row.user_id))]
+    const activeRes = await fetch(
+      `${base}/rest/v1/recipe_shares` +
+        `?user_id=in.(${userIds.join(',')})&updated_at=gte.${encodeURIComponent(cutoff)}&select=user_id`,
+      { headers: restHeaders(serviceKey) },
+    )
+    if (!activeRes.ok) throw new Error(`activity query: Supabase responded ${activeRes.status}`)
+    const activeUsers = new Set(((await activeRes.json()) as { user_id: string }[]).map((row) => row.user_id))
+    const stale = rows.filter((row) => !activeUsers.has(row.user_id))
+    if (stale.length === 0) {
+      console.log(`failover-watchdog: ${rows.length} old pending shares, all of users whose queue still moves`)
+      return
+    }
+
     let failedOver = 0
-    for (const row of rows) {
+    for (const row of stale) {
       const intent = row.share_intent ?? {}
       const data = {
         shareId: row.id,
@@ -342,7 +365,10 @@ export async function failoverStalePendingShares(env: CronEnv, now: Date = new D
       if (!marked.ok) console.error(`failover-watchdog: marking share ${row.id} secondary responded ${marked.status}`)
       failedOver++
     }
-    console.log(`failover-watchdog: re-sent ${failedOver}/${rows.length} stale pending shares to the secondary`)
+    console.log(
+      `failover-watchdog: re-sent ${failedOver}/${stale.length} stale pending shares to the secondary` +
+        (stale.length < rows.length ? ` (${rows.length - stale.length} left queued on the primary)` : ''),
+    )
   } catch (e) {
     console.error(`failover-watchdog: failed — ${e instanceof Error ? e.message : String(e)}`)
   }
