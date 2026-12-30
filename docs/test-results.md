@@ -4,6 +4,27 @@ Dziennik pomiarów produkcji i prób rozwiązań. Nowe wpisy na górze, godziny 
 
 Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichymi minutami, bo błędy trwają dłużej niż samo obciążenie. Pomiary zrobione kilka minut po sobie nie są porównywalne.
 
+## 2026-12-30
+
+### Kontrola CI, która uruchamia zbudowanego Workera (#820) (07:15 UTC)
+
+**Co:** czy nowy krok CI „Worker smoke check” (`pnpm smoke:worker`, `scripts/smoke-worker.mjs`) przechodzi na obecnym `master` i pada na zestawie, który 30.12 dał na produkcji błąd 1101: Next 16.5.3 z `@opennextjs/cloudflare` 1.20.16 (#757, cofnięte w #819).
+
+**Jak:** ten sam workflow na dwóch gałęziach. Gałąź PR #821 (`master` + kontrola) i gałąź próbna z dodatkowo nałożonym commitem `d064f91` (aktualizacja z #757). Skrypt uruchamia `.open-next/worker.js` w lokalnym workerd (`wrangler dev --local`, bez deployu, z zastępczym projektem Supabase na `127.0.0.1`) i pyta o `/api/health`, `/login`, `/zupelnie/nieznany` i `/`. Wcześniej to samo w WSL (Node 22) na obu zestawach.
+
+**Wynik:**
+
+| Zestaw | Build i rozmiar | Kontrola | Odpowiedzi |
+| --- | --- | --- | --- |
+| `master` (Next 16.4.5) | ✓ | ✓, 10 s | `/api/health` 503 (własny JSON, baza nieosiągalna), `/login` 200, nieznany adres 404, `/` 200 |
+| Next 16.5.3 + OpenNext 1.20.16 | ✓ | ✗, 4 s | wszystkie cztery 500: `ReferenceError: e is not defined` w `next/dist/server/load-manifest.external.js` |
+
+- Przebiegi: zielony [52701229475](https://github.com/spokospace/zapiszprzepis/actions/runs/52701229475), czerwony [52701237653](https://github.com/spokospace/zapiszprzepis/actions/runs/52701237653). W WSL wynik taki sam (12 s i 4 trasy z 500).
+- Krok dodaje do zadania „Worker build and size” około 10 s (zadanie trwało 48 s; trzy ostatnie przebiegi `master` bez kroku: 53–61 s). Z tego 7 s to `/`, która bez bazy czeka na nieudane odczyty.
+- Samo `wrangler dev` z konfiguracją projektu nie startuje bez logowania: binding Workers AI jest zdalny („Failed to start the remote proxy session”). Dlatego skrypt używa `--local`.
+
+**Czego to nie dowodzi:** kontrola nie ma bazy, więc sprawdza, że Worker startuje i renderuje, a nie że strony pokazują dane. W CI `/` renderuje Worker (build bez plików przepisów), a na produkcji jest plikiem. Lokalny workerd nie ma limitu 10 ms CPU ani limitu rozmiaru, więc błędów 1102 i odrzuconego uploadu nie wykryje. Awarii z #758 (zestaw narzędzi Cloudflare) nie odtworzono tą kontrolą.
+
 ## 2026-12-14
 
 ### TTFB stron publicznych z USA po przejściu na pliki (#545) (23:17 UTC)

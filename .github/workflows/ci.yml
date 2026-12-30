@@ -2,7 +2,8 @@
 # .ai/specs/2026-11-02-ci-pr-gate.md (#375).
 #
 # It runs the validation gate from SDLC.md, then builds the Worker exactly as
-# Workers Builds would and checks its upload size against the free-plan limit.
+# Workers Builds would, checks its upload size against the free-plan limit and
+# starts it locally to request a few routes (#820).
 # Deploying stays with Workers Builds on master; nothing here deploys.
 #
 # No production secrets: the workflow reads no `secrets.*`, and the Worker build
@@ -82,3 +83,10 @@ jobs:
       # under the 3072 KiB free-plan limit).
       - name: Worker size check
         run: pnpm measure:worker
+      # The build and the size check only prove that the Worker bundles. This starts it in
+      # local workerd and requests /api/health, /login, an unknown address and /, so an
+      # exception thrown when the server function starts (error 1101 in production, #820)
+      # fails the PR. No deploy, no secrets: scripts/smoke-worker.mjs gives the Worker the
+      # same placeholder Supabase project as the build and stops it when done.
+      - name: Worker smoke check
+        run: pnpm smoke:worker
