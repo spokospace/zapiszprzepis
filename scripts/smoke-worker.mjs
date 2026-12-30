@@ -1,6 +1,7 @@
 // Starts the built Worker locally (workerd, through `wrangler dev`) and requests a few
 // routes, so an exception thrown when the Next server function starts fails the check
-// before a merge instead of after the deploy (#820).
+// before a merge instead of after the deploy (#820). It also asks /_next/image for a photo
+// whose source cannot be fetched, the way a crawler does (#828).
 //
 // Why: twice in December 2026 a dependency update passed the build and the size check and
 // then answered Cloudflare error 1101 in production (#758, #757). The build only proves the
@@ -41,6 +42,20 @@ const LOG_TAIL_LINES = 200
 const PLACEHOLDER_VARS = {
   NEXT_PUBLIC_SUPABASE_URL: 'http://127.0.0.1:54321',
   NEXT_PUBLIC_SUPABASE_ANON_KEY: 'ci-placeholder-anon-key',
+}
+
+// A photo on the placeholder Supabase host, which the build's image allowlist accepts (as
+// https, any port). Nothing listens there, so OpenNext's image handler throws on the fetch:
+// the same path as a failing Images binding, with no network access.
+const BROKEN_PHOTO = 'https://127.0.0.1:54321/storage/v1/object/public/recipe-images/smoke/1.webp'
+const BROKEN_IMAGE_PATH = `/_next/image?url=${encodeURIComponent(BROKEN_PHOTO)}&w=384&q=75`
+
+/** The Worker must send the client to the original photo, not throw (#828). */
+function expectImageFallback(status, _body, location) {
+  // 403 "Blocked" is Cloudflare's asset router replacing an exception or an answer without
+  // an image or text/plain content type; see redirectToOriginal in src/lib/image-cache.ts.
+  if (status !== 302) return `expected 302 to the original photo, got ${status}`
+  return location === BROKEN_PHOTO ? null : `the redirect goes to ${location}`
 }
 
 /**
@@ -88,6 +103,23 @@ const CHECKS = [
     why: 'home page',
     expect: (status, body) =>
       status !== 200 ? `expected 200, got ${status}` : body.includes('Zapisz Przepis') ? null : 'the site name is missing',
+  },
+  {
+    method: 'HEAD',
+    path: BROKEN_IMAGE_PATH,
+    why: 'image with an unreachable source, HEAD like a crawler',
+    expect: expectImageFallback,
+  },
+  {
+    path: BROKEN_IMAGE_PATH,
+    why: 'image with an unreachable source, GET without browser headers',
+    expect: expectImageFallback,
+  },
+  {
+    method: 'POST',
+    path: BROKEN_IMAGE_PATH,
+    why: 'image route refuses other methods',
+    expect: (status) => (status === 405 ? null : `expected 405, got ${status}`),
   },
 ]
 
@@ -160,13 +192,14 @@ async function stopWorker(worker) {
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 
-async function request(base, path) {
+async function request(base, path, method = 'GET') {
   const response = await fetch(base + path, {
+    method,
     redirect: 'manual',
     headers: { accept: 'text/html,application/json;q=0.9,*/*;q=0.8' },
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   })
-  return { status: response.status, body: await response.text() }
+  return { status: response.status, body: await response.text(), location: response.headers.get('location') }
 }
 
 /** Ready = the port answers HTTP at all. What it answers is the checks' business. */
@@ -191,6 +224,12 @@ function printLog(worker) {
   console.error(`\n--- wrangler dev output (last ${tail.length} of ${lines.length} lines) ---`)
   console.error(tail.join('\n'))
   console.error('--- end of wrangler dev output ---')
+}
+
+/** The route as printed: the method when it is not GET, and the path without its query string. */
+function label(check) {
+  const path = check.path.split('?')[0]
+  return check.method ? `${check.method} ${path}` : path
 }
 
 /** The visible text of an error answer, so the exception shows up next to the failed route. */
@@ -230,18 +269,18 @@ async function main() {
       let problem
       let answer
       try {
-        answer = await request(base, check.path)
-        problem = check.expect(answer.status, answer.body)
+        answer = await request(base, check.path, check.method)
+        problem = check.expect(answer.status, answer.body, answer.location)
       } catch (error) {
         problem = `no answer (${error instanceof Error ? error.message : String(error)})`
       }
       const took = `${Date.now() - begun} ms`
       if (problem) {
         failed += 1
-        console.error(`✗ ${check.path} (${check.why}): ${problem} [${took}]`)
+        console.error(`✗ ${label(check)} (${check.why}): ${problem} [${took}]`)
         if (answer) console.error(`  status ${answer.status}, body: ${excerpt(answer.body) || '(empty)'}`)
       } else {
-        console.log(`✓ ${check.path} → ${answer.status} (${check.why}) [${took}]`)
+        console.log(`✓ ${label(check)} → ${answer.status} (${check.why}) [${took}]`)
       }
     }
 

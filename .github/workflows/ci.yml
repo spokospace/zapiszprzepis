@@ -86,7 +86,8 @@ jobs:
       # The build and the size check only prove that the Worker bundles. This starts it in
       # local workerd and requests /api/health, /login, an unknown address and /, so an
       # exception thrown when the server function starts (error 1101 in production, #820)
-      # fails the PR. No deploy, no secrets: scripts/smoke-worker.mjs gives the Worker the
+      # fails the PR. It also asks /_next/image for a photo with an unreachable source by
+      # HEAD, GET and POST: the image handler throws there and the Worker must still answer (#828). No deploy, no secrets: scripts/smoke-worker.mjs gives the Worker the
       # same placeholder Supabase project as the build and stops it when done.
       - name: Worker smoke check
         run: pnpm smoke:worker
