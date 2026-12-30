@@ -6,6 +6,86 @@ Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichy
 
 ## 2026-12-30
 
+### Trasy za błędami limitu zasobów Workera `zapiszprzepis-app` (#741) (09:55–10:05 UTC)
+
+**Co:** które adresy kończą się błędem limitu zasobów (`exceededResources`, błąd 1102) na produkcyjnym Workerze `zapiszprzepis-app`. Okno z issue (2026-11-06, stary Worker `zapiszprzepis`) jest poza retencją logów, więc zmierzono całe życie nowego Workera: 2026-12-17 – 2026-12-30 10:00 UTC.
+
+**Jak:** tylko odczyt, bez generowania ruchu.
+
+1. Liczniki wywołań: Cloudflare GraphQL, token projektu.
+
+   ```graphql
+   query($a:String!,$d:Date!){viewer{accounts(filter:{accountTag:$a}){
+     workersInvocationsAdaptive(limit:9000,filter:{scriptName:"zapiszprzepis-app",date_geq:$d}){
+       sum{requests} dimensions{date eventType status}}}}}
+   ```
+
+   Dla okien 15-minutowych: filtr `datetime_geq` / `datetime_lt` i wymiary `datetimeFifteenMinutes status scriptVersion` (27–30.12). Dla jednej serii: `datetimeMinute status httpResponseStatus coloCode`.
+2. Adresy nieudanych wywołań: Workers Logs w panelu (Observability → Events), filtr `$workers.outcome != "ok"` oraz `contains($workers.outcome, "exceeded")`, zakres przez parametr `time=<od>/<do>` w adresie. Token projektu dostaje na API logów 403.
+3. Seria z 21.12 (poza logami): analityka strefy, `httpRequestsAdaptiveGroups` z filtrem `clientRequestHTTPHost:"zapiszprzepis.pl"`, okno 16:26–16:30 UTC, wymiary `clientRequestPath edgeResponseStatus`, `userAgent clientCountryName edgeResponseStatus`, `edgeResponseStatus cacheStatus`.
+
+**Wynik:**
+
+Wywołania na dzień (UTC), `fetch` według statusu i osobno cron:
+
+| Dzień | success | exceededResources | scriptThrewException | clientDisconnected | cron (wszystkie success) |
+| --- | --- | --- | --- | --- | --- |
+| 17.12 | 1193 | 0 | 0 | 0 | 0 |
+| 18.12 | 1152 | 0 | 0 | 16 | 2 |
+| 19.12 | 1818 | 0 | 0 | 0 | 2 |
+| 20.12 | 1307 | 0 | 0 | 0 | 2 |
+| 21.12 | 1565 | 0 | 480 | 2 | 2 |
+| 22.12 | 2423 | 0 | 0 | 2 | 12 |
+| 23.12 | 8015 | 0 | 0 | 1 | 288 |
+| 24.12 | 497 | 0 | 0 | 0 | 288 |
+| 25.12 | 1307 | 0 | 0 | 0 | 288 |
+| 26.12 | 1258 | 0 | 0 | 0 | 298 |
+| 27.12 | 1245 | 0 | 0 | 0 | 287 |
+| 28.12 | 870 | 0 | 0 | 12 | 287 |
+| 29.12 | 1889 | 0 | 0 | 0 | 289 |
+| 30.12 (do 10:00) | 535 | 0 | 27 | 2 | 119 |
+
+- **Błędów limitu zasobów nie ma: 0 `exceededResources` w 14 dni** (ok. 25 tys. wywołań `fetch` i 2,2 tys. wywołań cron). Statusu `canceled` GraphQL nie pokazuje wcale.
+- Okna 15-minutowe, 27.12 00:00 – 30.12 10:00 UTC, wszystko poza `success`: 28.12 03:45 `clientDisconnected` 10, 28.12 12:00 `clientDisconnected` 2, 30.12 01:30 `scriptThrewException` 27, 30.12 07:30 `clientDisconnected` 2.
+- Workers Logs trzyma 7 dni (najstarsze zdarzenie: 23.12 ok. 10:00 UTC; zakres 17.12 – 23.12 09:00 jest pusty). W zakresie 23.12 – 30.12 10:20 filtr `contains($workers.outcome, "exceeded")` zwraca 0 zdarzeń. Wszystkie wywołania z wynikiem innym niż `ok`:
+
+| Kiedy (UTC) | Adres | Wynik | Kto | Klasa |
+| --- | --- | --- | --- | --- |
+| 28.12 03:49 (10) i 12:02 (2) | `/_next/image` | `canceled`, CPU 5 ms | Chrome 137 na Linuksie z polskiej serwerowni („webhosting servers”), referer `/` | robot bez przedstawienia się; przerwał pobieranie zdjęć strony głównej |
+| 30.12 01:33–01:41 | `/api/health` | wyjątek | sonda po deployu | znany incydent #820, wyłączony z pomiaru |
+| 30.12 07:32 (2) | `/regulamin`, `/polityka-prywatnosci` (prefetch `?_rsc=`) | przerwane przez klienta | przeglądarka gościa | strony gościa renderowane przez Workera; nie błąd |
+
+- Żadne wywołanie cron i żadna trasa zalogowanego nie skończyły się inaczej niż `ok`.
+
+Seria 480 × `scriptThrewException` z 21.12 (w pięciominutowym oknie 16:25 UTC, nie 16:15; wersja `b237f8a5`):
+
+- Minuty 16:27–16:29 UTC, kolokacja TXL: 480 wyjątków (HTTP 500 po stronie Workera) i 702 udane odpowiedzi 200. CPU wyjątków: P50 2,7–2,9 ms, P99 6,6–22 ms, więc to nie limit CPU.
+- Strefa, 16:26–16:30: 1731 żądań, z tego 1671 od `Mozilla/5.0 (compatible; CrawlPro/1.0; +https://crawlpro.pl)` z Polski (1204 × 200, 467 × 403). Według adresu: `/_next/image` 709 × 200 i 467 × 403; reszta to kategorie i przepisy z kodem 200. Na krawędzi nie ma ani jednego kodu 500.
+- Wniosek: crawler audytu SEO pobrał w 3 minuty ok. 1200 wariantów `/_next/image`; ok. 40% skończyło się wyjątkiem Workera, a gość dostał 403.
+
+**Czego to nie dowodzi:**
+
+- Brak błędów 1102 dotyczy ruchu, jaki był (500–2400 wywołań dziennie, publiczne strony jako pliki). Nie mówi, co się stanie przy crawlu dynamicznych adresów ani przy zimnym starcie pod obciążeniem; ruchu celowo nie generowano. Pomiar z 150 przepisów (wpisy z listopada) dotyczył starego Workera i renderu gościa, którego dziś dla przepisów nie ma.
+- Adresów 36 błędów z 2026-11-06 nie da się już ustalić: logi i stary Worker są niedostępne.
+- Przyczyna wyjątków z 21.12 jest nieznana: logi z tego dnia wygasły, a analityka strefy nie udostępnia na tym planie parametrów zapytania (`clientRequestQuery`) ani ASN, więc nie wiadomo, o jakie zdjęcia i szerokości pytał crawler ani skąd 403 przy wyjątku (Worker zapisał 500). Wersję `b237f8a5` zastąpiły buildy z `master` od 22.12; nie sprawdzono, czy obecny kod reaguje tak samo.
+- Liczby w nagłówku panelu („Success”/„Errors”) liczą wiersze logów według poziomu, nie wywołania według wyniku; nie porównuj ich z GraphQL.
+
+### Cron keep-alive Supabase działa na `zapiszprzepis-app` (#116) (09:55–10:05 UTC)
+
+**Co:** czy zaplanowany handler Workera naprawdę się uruchamia i sięga do Postgresa.
+
+**Jak:** REST Cloudflare `GET /accounts/{id}/workers/scripts/zapiszprzepis-app/schedules`, licznik `eventType: cron` z zapytania wyżej, Workers Logs w panelu (szukane frazy `keep-alive:` i `backup:`), Management API Supabase (status projektu, `select … from api_limit_snapshots`), pojedyncze żądania `curl` do produkcji, checki commitów `master`.
+
+**Wynik:**
+
+- Wyzwalacze Workera: `0 4 * * *` i `30 3 * * *` (utworzone 17.12 09:51 UTC) oraz `*/5 * * * *` (22.12 22:55 UTC); to samo deklaruje `wrangler.jsonc` na `master`. Odczyt bazy robi `0 4` (`keepDatabaseAwake`: `GET /rest/v1/recipes?select=id&limit=1`; do tego Search Console i salda API) oraz `30 3` (backup do R2 kluczem service role). `*/5` to watchdog: odświeżenie plików przepisów, kontrola po deployu, failover Inngest.
+- Wywołania cron: 2 dziennie 18–21.12, 288 dziennie od 23.12, wszystkie `success` (tabela wyżej).
+- Logi 24–30.12, każdy dzień: 04:00:15–04:00:16 UTC `keep-alive: Supabase database reached` (zdarzenie `scheduled`, cron `0 4 * * *`) i 03:30:45–03:30:49 UTC `backup: wrote recipes/<dzień>.json (recipes=932 recipe_shares=1196)`. Ani jednej linii `keep-alive: Supabase responded …` ani `keep-alive: failed`.
+- Supabase: projekt `ACTIVE_HEALTHY`; jedyny wiersz `api_limit_snapshots` (zapisywany przez cron `0 4`) ma `fetched_at` 2026-12-30 04:00:29 UTC.
+- Produkcja o 10:00 UTC: `/api/health` 200 (`db: ok`, `release: 68c9b17e8720` = czoło `master`), `/login` 200, `/` 200, `/przepisy/zupy` 200, nieznany adres 404. Sześć ostatnich commitów `master` ma zielony check „Workers Builds: zapiszprzepis-app”.
+
+**Czego to nie dowodzi:** że sam ping wystarcza, żeby Supabase nie wstrzymał projektu przy zerowym ruchu. Tego nie da się sprawdzić na działającej stronie: baza ma codziennie ruch gości, backup i cron co 5 minut. Logów bramy API Supabase z żądaniem o 04:00 nie udało się odczytać przez Management API (endpoint logów odrzucił zapytanie); dowodem po stronie bazy jest zapis w `api_limit_snapshots`, a po stronie Workera odpowiedź 200 z PostgREST, po której dopiero pojawia się linia w logu. Logi sprzed 23.12 wygasły, więc dla 18–23.12 jest tylko licznik udanych wywołań cron.
+
 ### Kontrola CI, która uruchamia zbudowanego Workera (#820) (07:15 UTC)
 
 **Co:** czy nowy krok CI „Worker smoke check” (`pnpm smoke:worker`, `scripts/smoke-worker.mjs`) przechodzi na obecnym `master` i pada na zestawie, który 30.12 dał na produkcji błąd 1101: Next 16.5.3 z `@opennextjs/cloudflare` 1.20.16 (#757, cofnięte w #819).
