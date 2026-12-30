@@ -2,6 +2,7 @@
 // refresh script: one pending share plus one forced `recipe/extract` event.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { RecipeExtractData } from '@/inngest/send'
+import { firstDispatchKey } from '@/inngest/dispatch-key'
 import { detectSourceType } from './detect-source-type'
 
 /**
@@ -22,7 +23,16 @@ export async function queueRecipeRefresh(
     .single()
   if (!share) return null
   try {
-    await sendExtract({ shareId: share.id, sharedUrl: sourceUrl, sourceType: detectSourceType(sourceUrl), userId, force: true, recipeId })
+    await sendExtract({
+      shareId: share.id,
+      sharedUrl: sourceUrl,
+      sourceType: detectSourceType(sourceUrl),
+      userId,
+      force: true,
+      recipeId,
+      // Set here, not only in sendRecipeExtract: the refresh script sends with the bare client (#380).
+      dispatchKey: firstDispatchKey(share.id),
+    })
   } catch (error) {
     console.error('[refresh] Failed to trigger re-extraction:', error)
     await supabase

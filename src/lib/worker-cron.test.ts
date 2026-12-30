@@ -53,6 +53,58 @@ describe('keepDatabaseAwake', () => {
   })
 })
 
+describe('cron heartbeats (#374)', () => {
+  const PING = 'https://hc-ping.com/aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee'
+
+  /** Routes Supabase calls to `supabase`, everything else (the monitor) to `monitor`. */
+  function route(supabase: () => Response | Promise<Response>) {
+    const monitor = vi.fn().mockResolvedValue(new Response('OK'))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockImplementation((url: string, init?: RequestInit) =>
+        url.startsWith(SUPABASE_URL) ? supabase() : monitor(url, init),
+      ),
+    )
+    return monitor
+  }
+
+  it('keep-alive pings the monitor on success and /fail when the database does not answer', async () => {
+    const good = route(() => jsonResponse([]))
+    await keepDatabaseAwake(env({ HEARTBEAT_URL_KEEP_ALIVE: PING }))
+    expect(good.mock.calls.map((c) => c[0])).toEqual([PING])
+
+    const bad = route(() => new Response('', { status: 503 }))
+    await keepDatabaseAwake(env({ HEARTBEAT_URL_KEEP_ALIVE: PING }))
+    expect(bad.mock.calls.map((c) => c[0])).toEqual([`${PING}/fail`])
+
+    const down = route(() => Promise.reject(new TypeError('network')))
+    await expect(keepDatabaseAwake(env({ HEARTBEAT_URL_KEEP_ALIVE: PING }))).resolves.toBeUndefined()
+    expect(down.mock.calls.map((c) => c[0])).toEqual([`${PING}/fail`])
+  })
+
+  it('backup pings ok after the object is written, /fail when it fails or is skipped', async () => {
+    const { bucket, put } = bucketSpy()
+    const good = route(() => jsonResponse([]))
+    await backupToR2(env({ SUPABASE_SERVICE_ROLE_KEY: 'service-key', BACKUPS: bucket, HEARTBEAT_URL_BACKUP: PING }))
+    expect(put).toHaveBeenCalledTimes(1)
+    expect(good.mock.calls.map((c) => c[0])).toEqual([PING])
+
+    const bad = route(() => new Response('', { status: 500 }))
+    await backupToR2(env({ SUPABASE_SERVICE_ROLE_KEY: 'service-key', BACKUPS: bucket, HEARTBEAT_URL_BACKUP: PING }))
+    expect(bad.mock.calls.map((c) => c[0])).toEqual([`${PING}/fail`])
+
+    const skipped = route(() => jsonResponse([]))
+    await backupToR2(env({ BACKUPS: bucket, HEARTBEAT_URL_BACKUP: PING }))
+    expect(skipped.mock.calls.map((c) => c[0])).toEqual([`${PING}/fail`])
+  })
+
+  it('does not ping when no URL is configured', async () => {
+    const monitor = route(() => jsonResponse([]))
+    await keepDatabaseAwake(env())
+    expect(monitor).not.toHaveBeenCalled()
+  })
+})
+
 describe('backupToR2', () => {
   it('writes both tables under a dated key', async () => {
     vi.stubGlobal(
@@ -148,6 +200,8 @@ describe('failoverStalePendingShares (#580 phase 3)', () => {
       calls.push({ url: String(url), init })
       if (String(url).includes('inn.gs')) return Promise.resolve(jsonResponse({ status: 200, ids: ['e1'] }))
       if (init?.method === 'PATCH') return Promise.resolve(jsonResponse(null))
+      // No share of this user changed within the window: the account is not working.
+      if (String(url).includes('updated_at=gte.')) return Promise.resolve(jsonResponse([]))
       // The candidate query (a GET, so no init.method).
       return Promise.resolve(
         jsonResponse([
@@ -159,7 +213,7 @@ describe('failoverStalePendingShares (#580 phase 3)', () => {
 
     await failoverStalePendingShares(failoverEnv())
 
-    const query = calls.find((c) => c.url.includes('/rest/v1/recipe_shares') && c.init?.method === undefined)
+    const query = calls.find((c) => c.url.includes('status=eq.pending'))
     expect(query?.url).toContain('status=eq.pending')
     expect(query?.url).toContain('inngest_account=eq.primary')
 
@@ -167,12 +221,86 @@ describe('failoverStalePendingShares (#580 phase 3)', () => {
     expect(send?.url).toContain('/e/evt-key-2')
     expect(JSON.parse(String(send?.init?.body))[0]).toMatchObject({
       name: 'recipe/extract',
-      data: { shareId: 7, sourceType: 'youtube', userId: 'u1' },
+      // Its own idempotency key (#380): the primary's run keyed on the bare share id.
+      data: { shareId: 7, sourceType: 'youtube', userId: 'u1', dispatchKey: '7:failover' },
     })
 
     const patch = calls.find((c) => c.init?.method === 'PATCH')
     expect(patch?.url).toContain('id=eq.7')
     expect(JSON.parse(String(patch?.init?.body))).toEqual({ inngest_account: 'secondary' })
+  })
+
+  // #380: the function runs 2 extractions of one user at once, so a batch of links
+  // waits pending on a working account; re-sending those would pay for second runs.
+  describe('shares queued behind the per-user limit', () => {
+    const NOW = new Date('2031-02-07T12:00:00Z')
+    const candidates = [
+      { id: 11, shared_url: 'https://example.com/a', share_intent: null, user_id: 'busy' },
+      { id: 12, shared_url: 'https://example.com/b', share_intent: null, user_id: 'busy' },
+      { id: 13, shared_url: 'https://example.com/c', share_intent: null, user_id: 'stuck' },
+    ]
+
+    function stubFetch(activity: () => Response) {
+      const calls: { url: string; init?: RequestInit }[] = []
+      vi.stubGlobal(
+        'fetch',
+        vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+          calls.push({ url: String(url), init })
+          if (String(url).includes('inn.gs')) return Promise.resolve(jsonResponse({ status: 200, ids: ['e1'] }))
+          if (init?.method === 'PATCH') return Promise.resolve(jsonResponse(null))
+          if (String(url).includes('updated_at=gte.')) return Promise.resolve(activity())
+          return Promise.resolve(jsonResponse(candidates))
+        }),
+      )
+      const sentShareIds = () =>
+        calls.filter((c) => c.url.includes('inn.gs')).map((c) => JSON.parse(String(c.init?.body))[0].data.shareId)
+      return { calls, sentShareIds }
+    }
+
+    it('leaves a user whose shares still change and fails over the user whose shares do not', async () => {
+      // "busy" had a share complete two minutes ago; nothing of "stuck" moved.
+      const { calls, sentShareIds } = stubFetch(() => jsonResponse([{ user_id: 'busy' }]))
+
+      await failoverStalePendingShares(failoverEnv(), NOW)
+
+      const activity = calls.find((c) => c.url.includes('updated_at=gte.'))
+      expect(activity?.url).toContain('user_id=in.(busy,stuck)')
+      // Same window as the candidates: 10 minutes before 12:00.
+      expect(activity?.url).toContain(`updated_at=gte.${encodeURIComponent('2031-02-07T11:50:00.000Z')}`)
+      // Every status counts as movement, so the query must not filter on it.
+      expect(activity?.url).not.toContain('status=')
+
+      expect(sentShareIds()).toEqual([13])
+      expect(calls.filter((c) => c.init?.method === 'PATCH').map((c) => c.url)).toEqual([
+        expect.stringContaining('id=eq.13'),
+      ])
+    })
+
+    it('re-sends nothing when every old pending share belongs to a user whose queue moves', async () => {
+      const { calls, sentShareIds } = stubFetch(() => jsonResponse([{ user_id: 'busy' }, { user_id: 'stuck' }]))
+
+      await failoverStalePendingShares(failoverEnv(), NOW)
+
+      expect(sentShareIds()).toEqual([])
+      expect(calls.some((c) => c.init?.method === 'PATCH')).toBe(false)
+    })
+
+    it('fails over every old pending share once nothing of the user changed within the window', async () => {
+      const { sentShareIds } = stubFetch(() => jsonResponse([]))
+
+      await failoverStalePendingShares(failoverEnv(), NOW)
+
+      expect(sentShareIds()).toEqual([11, 12, 13])
+    })
+
+    it('re-sends nothing when it cannot tell which queues move', async () => {
+      const { calls, sentShareIds } = stubFetch(() => new Response('', { status: 500 }))
+
+      await expect(failoverStalePendingShares(failoverEnv(), NOW)).resolves.toBeUndefined()
+
+      expect(sentShareIds()).toEqual([])
+      expect(calls.some((c) => c.init?.method === 'PATCH')).toBe(false)
+    })
   })
 
   it('does not throw when the candidate query fails', async () => {

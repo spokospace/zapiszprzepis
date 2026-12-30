@@ -1,4 +1,5 @@
 import type { SupabaseClient } from '@supabase/supabase-js'
+import { NonRetriableError } from 'inngest'
 import { imageStorage } from '@/lib/image-store'
 import { buildFirecrawlOptions, buildEmbedScanOptions } from '@/lib/firecrawl'
 import { NUMBERED_SLUG_ATTEMPTS, recipeSlug, recipeSlugCandidate } from '@/lib/slugify'
@@ -193,6 +194,11 @@ const UNREADABLE_PAGE =
 const YOUTUBE_UNAVAILABLE =
   'Tego filmu z YouTube nie można dodać — jest prywatny, został usunięty albo ma wyłączone osadzanie'
 
+/** False for an error Inngest will not retry (#380): `NonRetriableError`, by class or by name. */
+export function isRetriable(error: unknown): boolean {
+  return !(error instanceof NonRetriableError || (error instanceof Error && error.name === 'NonRetriableError'))
+}
+
 export interface ExtractRecipeEvent {
   shareId: number
   sharedUrl: string
@@ -226,6 +232,14 @@ export interface RunExtractRecipeDeps {
    * the caption is all a Facebook video gets, as before.
    */
   transcribe?: Transcribe
+  /**
+   * Whether Inngest will not run this attempt again (#380). A retriable error on
+   * an earlier attempt leaves the share `pending`, so the bell offers no „Ponów”
+   * that would start a second run beside Inngest's own retry; the last attempt
+   * (and a non-retriable error on any attempt) marks it `failed`. Default true:
+   * a caller outside Inngest gets one attempt.
+   */
+  finalAttempt?: boolean
 }
 
 /** The photos a saved recipe still needs archived into Storage and linked. */
@@ -428,7 +442,7 @@ export async function runExtractRecipe(
     force: forceRefresh = false,
     recipeId: refreshRecipeId,
   } = event
-  const { fetch, supabase, deferImages = false } = deps
+  const { fetch, supabase, deferImages = false, finalAttempt = true } = deps
 
   // Idempotency guard (#580 phase 3). A failover can leave two runs for one
   // share: the secondary that the watchdog re-sent, and the primary starting
@@ -746,16 +760,13 @@ export async function runExtractRecipe(
     const canTryTranscript = sourceType === 'youtube' && youtubeId != null
     if (inputIsJunk && !canTryTranscript) {
       // Most specific first: what the embed plugin answered outranks the bare
-      // fact that this is a Facebook URL.
-      throw new Error(
-        facebookPost?.embedStatus === 'refused'
-          ? FB_EMBED_REFUSED
-          : facebookPost?.embedStatus === 'unreachable'
-            ? FB_UNREACHABLE
-            : isFacebookUrl(sharedUrl)
-              ? FB_NO_CAPTION
-              : UNREADABLE_PAGE,
-      )
+      // fact that this is a Facebook URL. A refused embed and a post with no
+      // caption are what the post is, so a retry finds the same (#380); an
+      // unreachable post and a junk render are usually transient, so they retry.
+      if (facebookPost?.embedStatus === 'refused') throw new NonRetriableError(FB_EMBED_REFUSED)
+      if (facebookPost?.embedStatus === 'unreachable') throw new Error(FB_UNREACHABLE)
+      if (isFacebookUrl(sharedUrl)) throw new NonRetriableError(FB_NO_CAPTION)
+      throw new Error(UNREADABLE_PAGE)
     }
 
     // The author's own text identifies the recipe across posts: a Page that
@@ -856,7 +867,8 @@ export async function runExtractRecipe(
       try {
         payload = JSON.parse(content.trim().replace(/^```(?:json)?\s*|\s*```$/g, ''))
       } catch {
-        throw new Error(LLM_UNREADABLE)
+        // Final (#380): the model answered, so a retry pays again for the same input.
+        throw new NonRetriableError(LLM_UNREADABLE)
       }
 
       // Each entry is one dish, cleaned up the way the single recipe always was.
@@ -971,7 +983,9 @@ export async function runExtractRecipe(
     // always because it is private — say so; otherwise word it like any other
     // unreadable page.
     if (recipes.length === 0) {
-      throw new Error(sourceType === 'youtube' && embeddableYoutubeId == null ? YOUTUBE_UNAVAILABLE : UNREADABLE_PAGE)
+      // A private or removed video stays so; an unreadable page may render next time.
+      if (sourceType === 'youtube' && embeddableYoutubeId == null) throw new NonRetriableError(YOUTUBE_UNAVAILABLE)
+      throw new Error(UNREADABLE_PAGE)
     }
 
     // Output-side gate (Risk 2): reject body-less recipes before any DB write.
@@ -985,13 +999,15 @@ export async function runExtractRecipe(
       (dish) => Boolean(dish.title) && typeof dish.title === 'string' && isExtractedRecipeUsable(dish, { stepsOptional: methodMayBeOnScreen }),
     )
     if (storable.length === 0) {
-      // The first dish says why, as it did when a page had one recipe.
+      // The first dish says why, as it did when a page had one recipe. The model
+      // read the content and found no recipe in it: a retry pays the scrape and
+      // the LLM again for the same answer, so these are final (#380).
       if (!recipes[0].title || typeof recipes[0].title !== 'string') {
-        throw new Error(
+        throw new NonRetriableError(
           fromPostCaption ? FB_CAPTION_NO_RECIPE : 'No recipe title extracted — source page may not contain a recipe',
         )
       }
-      throw new Error(
+      throw new NonRetriableError(
         fromPostCaption
           ? FB_CAPTION_NO_RECIPE
           : 'Extracted content has no usable recipe (title present but no ingredients or steps)',
@@ -1464,6 +1480,10 @@ ${markdown}`
     for (const job of jobs) await storeRecipeImages(supabase, job)
     return head.result
   } catch (error) {
+    // Inngest runs this attempt again: the share stays `pending` until the last
+    // one, so the bell does not offer „Ponów” beside the retry (#379, #380).
+    if (!finalAttempt && isRetriable(error)) throw error
+
     const errorMessage = error instanceof Error ? error.message : String(error)
 
     const { error: failError } = await supabase

@@ -22,5 +22,9 @@ What you must do by hand, in this order:
    from `recipes_merged_duplicates`, and `recipe_merge_log` rows of the `favorite_*` kinds whose `ref_id` is
    the user id.
 6. R2 backups (`zapiszprzepis-backups/recipes/*.json`) expire on their own after 90 days — nothing to do, but the
-   policy text relies on that lifecycle rule being enabled in Cloudflare.
+   policy text relies on that lifecycle rule being enabled in Cloudflare. The database dumps under `db/` hold
+   e-mails and password hashes, so they get their own, shorter rule (owner decision: 60 days). **Owner step before
+   the first backup run:** in Cloudflare, bucket `zapiszprzepis-backups` → Settings → Object lifecycle rules, add a
+   rule for prefix `db/` that deletes objects 60 days after creation, and check that it is listed. Until it exists,
+   a deleted account stays in `db/` indefinitely.
 7. Reply to the requester within one month.

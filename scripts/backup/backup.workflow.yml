@@ -1,0 +1,45 @@
+# TO INSTALL: copy this file to .github/workflows/backup.yml. The agent token cannot push files
+# under .github/workflows (no `workflow` scope), so the owner commits it.
+# Database backup to R2 (#372). Slice 1: run by hand (Actions -> Backup -> Run workflow);
+# the daily schedule and the heartbeat come in the next slice. Restore steps: docs/restore.md.
+#
+# Secrets (repository secrets, set by the owner): BACKUP_DATABASE_URL (Supabase session pooler
+# string), R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY. A missing one fails the run.
+# The dump holds personal data: it is never uploaded as an artifact or printed.
+name: Backup
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup
+  cancel-in-progress: false
+
+jobs:
+  backup:
+    name: Dump public and auth to R2
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      # pg_dump must be at least the server's major version; the runner image ships an older one.
+      - name: Install PostgreSQL 17 client
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq postgresql-common
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y -qq postgresql-client-17
+          # /usr/bin/pg_dump is pg_wrapper and picks the client of the image's own PostgreSQL 16
+          # cluster; put the 17 binaries first so the script runs the right one.
+          echo /usr/lib/postgresql/17/bin >> "$GITHUB_PATH"
+          /usr/lib/postgresql/17/bin/pg_dump --version
+      - name: Back up
+        env:
+          BACKUP_DATABASE_URL: ${{ secrets.BACKUP_DATABASE_URL }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: bash scripts/backup/pg-backup.sh
