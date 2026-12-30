@@ -4,6 +4,52 @@ Dziennik pomiarów produkcji i prób rozwiązań. Nowe wpisy na górze, godziny 
 
 Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichymi minutami, bo błędy trwają dłużej niż samo obciążenie. Pomiary zrobione kilka minut po sobie nie są porównywalne.
 
+## 2026-12-30
+
+### Kontrola CI, która uruchamia zbudowanego Workera (#820) (07:15 UTC)
+
+**Co:** czy nowy krok CI „Worker smoke check” (`pnpm smoke:worker`, `scripts/smoke-worker.mjs`) przechodzi na obecnym `master` i pada na zestawie, który 30.12 dał na produkcji błąd 1101: Next 16.5.3 z `@opennextjs/cloudflare` 1.20.16 (#757, cofnięte w #819).
+
+**Jak:** ten sam workflow na dwóch gałęziach. Gałąź PR #821 (`master` + kontrola) i gałąź próbna z dodatkowo nałożonym commitem `d064f91` (aktualizacja z #757). Skrypt uruchamia `.open-next/worker.js` w lokalnym workerd (`wrangler dev --local`, bez deployu, z zastępczym projektem Supabase na `127.0.0.1`) i pyta o `/api/health`, `/login`, `/zupelnie/nieznany` i `/`. Wcześniej to samo w WSL (Node 22) na obu zestawach.
+
+**Wynik:**
+
+| Zestaw | Build i rozmiar | Kontrola | Odpowiedzi |
+| --- | --- | --- | --- |
+| `master` (Next 16.4.5) | ✓ | ✓, 10 s | `/api/health` 503 (własny JSON, baza nieosiągalna), `/login` 200, nieznany adres 404, `/` 200 |
+| Next 16.5.3 + OpenNext 1.20.16 | ✓ | ✗, 4 s | wszystkie cztery 500: `ReferenceError: e is not defined` w `next/dist/server/load-manifest.external.js` |
+
+- Przebiegi: zielony [52701229475](https://github.com/spokospace/zapiszprzepis/actions/runs/52701229475), czerwony [52701237653](https://github.com/spokospace/zapiszprzepis/actions/runs/52701237653). W WSL wynik taki sam (12 s i 4 trasy z 500).
+- Krok dodaje do zadania „Worker build and size” około 10 s (zadanie trwało 48 s; trzy ostatnie przebiegi `master` bez kroku: 53–61 s). Z tego 7 s to `/`, która bez bazy czeka na nieudane odczyty.
+- Samo `wrangler dev` z konfiguracją projektu nie startuje bez logowania: binding Workers AI jest zdalny („Failed to start the remote proxy session”). Dlatego skrypt używa `--local`.
+
+**Czego to nie dowodzi:** kontrola nie ma bazy, więc sprawdza, że Worker startuje i renderuje, a nie że strony pokazują dane. W CI `/` renderuje Worker (build bez plików przepisów), a na produkcji jest plikiem. Lokalny workerd nie ma limitu 10 ms CPU ani limitu rozmiaru, więc błędów 1102 i odrzuconego uploadu nie wykryje. Awarii z #758 (zestaw narzędzi Cloudflare) nie odtworzono tą kontrolą.
+
+## 2026-12-14
+
+### TTFB stron publicznych z USA po przejściu na pliki (#545) (23:17 UTC)
+
+**Co:** czy goście i roboty spoza Europy dostają publiczne strony szybko, teraz gdy przepisy, kategorie i profile są plikami (#777, #786 i wcześniejsze). Kryterium z #545: mediana TTFB z US East ≤ 0,5 s dla `/przepis/{slug}`, `/przepisy/{kategoria}` i `/u/{username}`.
+
+**Jak:** sesja w chmurze, Cloudflare `IAD`/`EWR` (US East). `curl` z User-Agentem `AhrefsBot/7.0`, 10 żądań na adres po kolei, `time_starttransfer`. Tuż wcześniej `pnpm smoke:prod` ✓ (3 strony × 10 prób, 19 plików statycznych, 30 przepisów) po buildzie `master` z #791–#794.
+
+**Wynik:**
+
+| Adres | min | mediana | max | Kody |
+| --- | --- | --- | --- | --- |
+| `/przepis/zakwas-buraczany` | 0,147 s | 0,182 s | 0,542 s | 200 × 10 |
+| `/przepis/jagodzianki-z-jasminowymi-jagodami-i-tymiankiem` | 0,144 s | 0,189 s | 0,468 s | 200 × 10 |
+| `/przepis/zakwas-na-zur` | 0,142 s | 0,162 s | 0,204 s | 200 × 10 |
+| `/przepisy/zupy` | 0,146 s | 0,171 s | 0,263 s | 200 × 10 |
+| `/u/uzytkownik-4` | 0,131 s | 0,162 s | 0,201 s | 200 × 10 |
+| `/u/tola` | 0,140 s | 0,179 s | 0,463 s | 200 × 10 |
+
+- Mediana każdego adresu 0,16–0,19 s, czyli poniżej celu 0,5 s; w #545 (2026-10-26, ten sam region) było 0,5–2,5 s, a w audycie Ahrefs 1,8–17 s.
+- Pierwsze żądanie do przepisu bywa wolniejsze (do 0,68 s we wcześniejszej próbie o 23:10 UTC), kolejne 0,15–0,45 s.
+- Plik kategorii ma `ETag` i `cf-cache-status: HIT`, bez Workera.
+
+**Czego to nie dowodzi:** to jedno miejsce (US East) i ruch sekwencyjny, nie współbieżny crawl. Nie sprawdzono Azji ani Ameryki Południowej. Profil bez publicznych przepisów i nieistniejące adresy nadal idą przez Workera. Ponownego crawla Ahrefs (drugie kryterium #545) nie zrobiono; wymaga konta właściciela.
+
 ## 2026-12-01
 
 ### Profile jako pliki na produkcji po #786 (14:02–14:12 UTC)

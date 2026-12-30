@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { Inngest } from 'inngest'
+import { retryDispatchKey } from '../src/inngest/dispatch-key'
 
 const STORAGE_URL_PREFIX = '/storage/v1/object/public/recipe-images/'
 
@@ -74,6 +75,8 @@ async function main(): Promise<void> {
         sharedUrl: r.source_url,
         userId: r.user_id,
         sourceType: r.source_type,
+        // Re-sends a share the function already ran, so a key of its own (#380).
+        dispatchKey: retryDispatchKey(share.id),
       },
     })
     console.log(`  ✓ Triggered archive for recipe ${r.id} (${r.source_url})`)
