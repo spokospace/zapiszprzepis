@@ -3,7 +3,8 @@
   "extends": ["config:recommended"],
   "timezone": "Europe/Warsaw",
   "labels": ["dependencies"],
-  "lockFileMaintenance": { "enabled": true },
+  "minimumReleaseAge": "6 hours",
+  "lockFileMaintenance": { "enabled": true, "minimumReleaseAge": null },
   "packageRules": [
     {
       "description": "Validate the Next.js + React toolchain together on one PR (same grouping as #370).",
