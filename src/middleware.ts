@@ -9,7 +9,7 @@
 //   https://github.com/opennextjs/opennextjs-cloudflare/issues/1213
 import { NextResponse, type NextRequest } from 'next/server'
 import { updateSession } from '@/lib/supabase/proxy'
-import { isPublicRoute, RECIPE_PAGE_RE, legacyRecipePathToCanonical, mdRewriteTarget } from '@/lib/routes'
+import { isPublicRoute, isPrivateRoute, RECIPE_PAGE_RE, legacyRecipePathToCanonical, mdRewriteTarget } from '@/lib/routes'
 import { loginPath, resolveLoginNext } from '@/lib/login-redirect'
 import { securityHeaders } from '@/lib/security-headers'
 
@@ -135,8 +135,12 @@ async function handle(request: NextRequest): Promise<NextResponse> {
     return response
   }
 
-  // All other paths require a session; come back here after logging in (E01-S06).
-  if (!user) {
+  // Signed-in-only screens require a session; come back here after logging in
+  // (E01-S06). Any other path a guest opens passes through (#795): Next.js renders
+  // the page if one matches, or the 404 page for an address that does not exist,
+  // instead of asking the guest to log in first. The prefix list is kept in step
+  // with src/app by a test in middleware.test.ts.
+  if (!user && isPrivateRoute(pathname)) {
     return NextResponse.redirect(new URL(loginPath(pathname + search), request.url))
   }
 
@@ -155,6 +159,7 @@ export const config = {
     // (The `.md` alternates are NOT excluded — they rely on middleware's rewrite.)
     // /api/e is the anonymous usage counter: it must not run a session check per
     // event (CPU) and must never see the auth cookie the browser attaches.
-    '/((?!_next/static|_next/image|api/e$|robots\\.txt|sitemap\\.xml|llms\\.txt|\\.well-known/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|avif|woff2?|ttf|otf|eot|map|js)$|sw\\.js).*)',
+    // /api/health is the uptime probe (#374): a guest reaches it with no session check.
+    '/((?!_next/static|_next/image|api/e$|api/health$|robots\\.txt|sitemap\\.xml|llms\\.txt|\\.well-known/|.*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|avif|woff2?|ttf|otf|eot|map|js)$|sw\\.js).*)',
   ],
 }

@@ -5,6 +5,8 @@
 // Nothing here may import `server-only` or anything Next-specific: this code is
 // bundled into the Worker entrypoint, outside the Next.js request path.
 
+import { failoverDispatchKey } from '../inngest/dispatch-key'
+import { pingHeartbeat } from './heartbeat'
 import { fetchFirecrawlLimit } from './api-limits'
 import {
   accessToken,
@@ -56,6 +58,10 @@ export type CronEnv = {
   // Workers Builds deploy hook; the URL is the credential. Absent = recipe files refresh only
   // with a code build.
   RECIPE_FILES_DEPLOY_HOOK?: string
+  // Heartbeat ping URLs (src/lib/heartbeat.ts, #374), e.g. Healthchecks.io check URLs; the
+  // URL is the credential, so set them with `wrangler secret put`. Absent = no heartbeat.
+  HEARTBEAT_URL_KEEP_ALIVE?: string
+  HEARTBEAT_URL_BACKUP?: string
   // Static assets binding, for the content version the deployed recipe files hold.
   ASSETS?: { fetch(url: string): Promise<Response> }
 }
@@ -75,15 +81,19 @@ export function restBase(env: Pick<CronEnv, 'NEXT_PUBLIC_SUPABASE_URL'>): string
  * `auth.uid()` is null here), so the 200 is the signal, not the payload.
  */
 export async function keepDatabaseAwake(env: CronEnv): Promise<void> {
-  const res = await fetch(`${restBase(env)}/rest/v1/recipes?select=id&limit=1`, {
-    headers: restHeaders(env.NEXT_PUBLIC_SUPABASE_ANON_KEY),
-  })
-
-  if (!res.ok) {
-    console.error(`keep-alive: Supabase responded ${res.status}`)
-    return
+  let reached = false
+  try {
+    const res = await fetch(`${restBase(env)}/rest/v1/recipes?select=id&limit=1`, {
+      headers: restHeaders(env.NEXT_PUBLIC_SUPABASE_ANON_KEY),
+    })
+    reached = res.ok
+    if (!reached) console.error(`keep-alive: Supabase responded ${res.status}`)
+  } catch (e) {
+    console.error(`keep-alive: failed — ${e instanceof Error ? e.message : String(e)}`)
   }
-  console.log('keep-alive: Supabase database reached')
+
+  if (reached) console.log('keep-alive: Supabase database reached')
+  await pingHeartbeat('keep-alive', env.HEARTBEAT_URL_KEEP_ALIVE, reached ? 'ok' : 'fail')
 }
 
 async function fetchAllRows(base: string, key: string, table: string): Promise<unknown[]> {
@@ -120,6 +130,8 @@ export async function backupToR2(env: CronEnv): Promise<void> {
 
   if (!key || !bucket) {
     console.error('backup: skipped — SUPABASE_SERVICE_ROLE_KEY or the BACKUPS binding is missing')
+    // A backup that did not run is a failed backup, not a quiet day.
+    await pingHeartbeat('backup', env.HEARTBEAT_URL_BACKUP, 'fail')
     return
   }
 
@@ -139,8 +151,10 @@ export async function backupToR2(env: CronEnv): Promise<void> {
 
     const counts = BACKUP_TABLES.map((t) => `${t}=${tables[t].length}`).join(' ')
     console.log(`backup: wrote ${objectKey} (${counts})`)
+    await pingHeartbeat('backup', env.HEARTBEAT_URL_BACKUP, 'ok')
   } catch (e) {
     console.error(`backup: failed — ${e instanceof Error ? e.message : String(e)}`)
+    await pingHeartbeat('backup', env.HEARTBEAT_URL_BACKUP, 'fail')
   }
 }
 
@@ -255,8 +269,9 @@ type PendingShareRow = {
  * the primary Inngest account while its run never starts — the account is over
  * its plan limit. The send succeeded, so nothing failed over, and the share sits
  * `pending`. This finds shares that went to the primary and have been pending
- * longer than the window, and re-sends them to the secondary account by POSTing
- * the event to Inngest's event API directly.
+ * longer than the window, of users none of whose shares changed within it, and
+ * re-sends them to the secondary account by POSTing the event to Inngest's event
+ * API directly.
  *
  * Raw fetch, not the Inngest SDK: the SDK would bundle a second copy into the
  * Worker (the size cap is tight), and it is no help anyway when the account it
@@ -293,8 +308,30 @@ export async function failoverStalePendingShares(env: CronEnv, now: Date = new D
       return
     }
 
+    // A share can also be pending because it waits its turn: the function runs at
+    // most 2 extractions of one user at once (#380), and Inngest's own retries
+    // leave a share pending between attempts. Neither is a throttled account, and
+    // a re-send would pay for a second run. So a user whose shares still change
+    // (one completed, failed, was added or was retried within the window) is left
+    // alone: the primary is working through that queue. Any change counts, also
+    // the owner reading a notification; that only delays a real failover by one
+    // window.
+    const userIds = [...new Set(rows.map((row) => row.user_id))]
+    const activeRes = await fetch(
+      `${base}/rest/v1/recipe_shares` +
+        `?user_id=in.(${userIds.join(',')})&updated_at=gte.${encodeURIComponent(cutoff)}&select=user_id`,
+      { headers: restHeaders(serviceKey) },
+    )
+    if (!activeRes.ok) throw new Error(`activity query: Supabase responded ${activeRes.status}`)
+    const activeUsers = new Set(((await activeRes.json()) as { user_id: string }[]).map((row) => row.user_id))
+    const stale = rows.filter((row) => !activeUsers.has(row.user_id))
+    if (stale.length === 0) {
+      console.log(`failover-watchdog: ${rows.length} old pending shares, all of users whose queue still moves`)
+      return
+    }
+
     let failedOver = 0
-    for (const row of rows) {
+    for (const row of stale) {
       const intent = row.share_intent ?? {}
       const data = {
         shareId: row.id,
@@ -305,6 +342,8 @@ export async function failoverStalePendingShares(env: CronEnv, now: Date = new D
         // before the source type was persisted — it runs the full scrape path.
         sourceType: intent.sourceType ?? 'web_blog',
         userId: row.user_id,
+        // The function's idempotency key (#380), stable so a repeat re-send runs once.
+        dispatchKey: failoverDispatchKey(row.id),
       }
       const sent = await fetch(`${INNGEST_EVENT_BASE_URL}/e/${eventKey}`, {
         method: 'POST',
@@ -326,7 +365,10 @@ export async function failoverStalePendingShares(env: CronEnv, now: Date = new D
       if (!marked.ok) console.error(`failover-watchdog: marking share ${row.id} secondary responded ${marked.status}`)
       failedOver++
     }
-    console.log(`failover-watchdog: re-sent ${failedOver}/${rows.length} stale pending shares to the secondary`)
+    console.log(
+      `failover-watchdog: re-sent ${failedOver}/${stale.length} stale pending shares to the secondary` +
+        (stale.length < rows.length ? ` (${rows.length - stale.length} left queued on the primary)` : ''),
+    )
   } catch (e) {
     console.error(`failover-watchdog: failed — ${e instanceof Error ? e.message : String(e)}`)
   }

@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { Inngest } from 'inngest'
+import { retryDispatchKey } from '../src/inngest/dispatch-key'
 
 async function main(): Promise<void> {
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
@@ -67,6 +68,8 @@ async function main(): Promise<void> {
         sharedUrl: r.source_url,
         userId: r.user_id,
         sourceType: r.source_type,
+        // Re-sends a share the function already ran, so a key of its own (#380).
+        dispatchKey: retryDispatchKey(share.id),
       },
     })
     console.log(`  ✓ Triggered refresh for recipe ${r.id} (${r.source_url})`)

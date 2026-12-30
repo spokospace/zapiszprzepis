@@ -22,8 +22,22 @@ The project has exactly one GitHub account, `spokospace`: owner, author of every
 
 **How to apply:**
 - Never skip a PR because its author is `spokospace` (`om-review-prs` and the other `om-*` skills included). Post the review as a `COMMENT`; the pipeline label (`merge-queue` / `changes-requested`) carries the verdict.
-- Merge (squash) when both hold: the validation gate — `pnpm typecheck`, `pnpm lint`, `pnpm test` — passes on the PR head merged with the current `master`, and the PR's **`CI` check** (GitHub Actions, `.github/workflows/ci.yml`) is green on the current head. `CI` runs the same three commands plus the OpenNext Worker build and the Worker size check (`pnpm measure:worker`, fails above 2900 KiB gzipped; the free-plan limit is 3 MiB). It is the only check a PR has: Workers Builds runs only on `master` (preview builds for PR branches are off to save Cloudflare build minutes). After merging, confirm the `master` build passed (`SDLC.md`). Manual QA (`needs-qa`) is advisory for this account; this rule overrides the QA gate in `SDLC.md`. Note on the PR that it merged on green tests without manual QA.
+- Merge (squash) when both hold: the validation gate — `pnpm typecheck`, `pnpm lint`, `pnpm test` — passes on the PR head merged with the current `master`, and the PR's **`CI` check** (GitHub Actions, `.github/workflows/ci.yml`) is green on the current head. `CI` runs the same three commands plus the OpenNext Worker build and the Worker size check (`pnpm measure:worker`, fails above 2900 KiB gzipped; the free-plan limit is 3 MiB) and the Worker smoke check (`pnpm smoke:worker`: starts the built Worker locally and requests `/api/health`, `/login`, an unknown address and `/`, #820). It is the only check a PR has: Workers Builds runs only on `master` (preview builds for PR branches are off to save Cloudflare build minutes). After merging, confirm the `master` build passed (`SDLC.md`). Manual QA (`needs-qa`) is advisory for this account; this rule overrides the QA gate in `SDLC.md`. Note on the PR that it merged on green tests without manual QA.
 - Still never merge: a draft, a PR with a merge conflict, a PR whose `CI` check is red or still running, a PR labeled `do-not-merge` / `blocked`, or one whose description or runbook requires a manual production step first (e.g. a migration applied through the Management API) until the owner confirms that step is done. `master` has no branch protection, so GitHub does not enforce the `CI` check; this rule and the merge skills do.
+
+## Small slices, one change at a time
+
+Work goes out in small slices, and each slice is merged as soon as it is green. Only one change is in progress in this repository at a time, across all Claude sessions and the Paperclip agent `dev-zapiszprzepis`.
+
+**Why:** Owner, 2026-12-28: „musimy pracować zawsze na drobnych slices i od razu je mergować, aby nie robić konfliktów, trzeba ustawić odpowiednie flow, aby nie zaczynać zmian w 20 sesjach, bo przy tej stronie może to generować później więcej problemów”.
+
+**How to apply:**
+- **Before the first edit** run `gh pr list --state open` and `gh issue list --label in-progress`. If a PR is active (not from Renovate, not labeled `needs-human`, `do-not-merge` or `stale`) or an issue is claimed, finish and merge that first, or tell the owner and wait. Reading, planning and reviewing are always fine. Exception: a fix for broken production.
+- **One slice = one PR:** at most 10 files and about 200 changed lines without tests and generated files. It works on its own and can go to production at once, because a merge to `master` deploys. Split a bigger issue into a checklist in an issue comment; every PR says `Refs #N`, the last one `Closes #N`.
+- **Always branch from fresh `origin/master`**, never from an unmerged branch. Merge `origin/master` in again before the push.
+- **Merge the same day**, by the rule in "One account" above, then remove the branch and the worktree. Do not start the next slice before the previous one is merged.
+- A PR that has to wait for the owner gets `needs-human` and a comment with the one decision it waits for. Do not build further work on top of it.
+- **The Paperclip queue** (label `paperclip-implement`) follows the same rule: it waits while any active PR is open, so a forgotten laptop PR stops the agent. An issue labeled `paperclip-implement` or `implementation-queued` belongs to the agent; do not start it on the laptop.
 
 ## Po każdym deployu i każdej zmianie sekretu: `pnpm smoke:prod`
 
@@ -33,7 +47,7 @@ Po każdym buildzie `master` (Workers Builds) i po każdej zmianie zmiennej albo
 
 **Jak stosować:**
 - „Zrobione/wdrożone” piszesz dopiero po `✓` ze `pnpm smoke:prod` na produkcji (obok sprawdzenia samej zmiany).
-- Czerwony wynik: Cloudflare → Workers & Pages → zapiszprzepis → **Builds** → **Retry** przy ostatnim buildzie `master` (wgrywa kod i pliki razem; sekrety zostają), potem skrypt jeszcze raz. Token projektu nie ma uprawnień do Builds, więc Retry idzie przez panel (patrz „Dostęp agenta do Cloudflare”).
+- Czerwony wynik: Cloudflare → Workers & Pages → zapiszprzepis-app → **Builds** → **Retry** przy ostatnim buildzie `master` (wgrywa kod i pliki razem; sekrety zostają), potem skrypt jeszcze raz. Token projektu nie ma uprawnień do Builds, więc Retry idzie przez panel (patrz „Dostęp agenta do Cloudflare”).
 - Sekret zmieniaj, gdy żaden build nie trwa, i od razu po nim zrób Retry buildu `master` + `pnpm smoke:prod`.
 - Domyślnie skrypt sprawdza `https://zapiszprzepis.pl` i tak go uruchamiaj. Adresy `workers.dev` i adresy podglądu wersji (`<version>-zapiszprzepis.<subdomain>.workers.dev`) są wyłączone (`workers_dev: false`, `preview_urls: false` w `wrangler.jsonc`, od 2026-12-16, po blokadach Workera zgłaszanych właśnie na adres `workers.dev`), więc nie podawaj ich jako argumentu. Argument służy tylko innemu hostowi, który publicznie serwuje aplikację. Wersji nie da się sprawdzić przed wdrożeniem na produkcję.
 
@@ -51,7 +65,7 @@ Każdy pomiar produkcji, test obciążeniowy, próbę migracji i porównanie roz
 
 ## Dostęp agenta do Cloudflare
 
-Worker `zapiszprzepis` jest na koncie `7a4ca044…` (Szymon.spoko.space). Zanim napiszesz „nie mam dostępu”, uruchom `pnpm exec wrangler whoami` i pokaż wynik.
+Produkcję serwuje Worker **`zapiszprzepis-app`** na koncie `7a4ca044…` (Szymon.spoko.space). Stary Worker `zapiszprzepis` jest od 2026-12-16 zablokowany przez Cloudflare (sprawa 02490659) i niczego nie serwuje: jego wersje i buildy nic nie mówią o produkcji. Zanim napiszesz „nie mam dostępu”, uruchom `pnpm exec wrangler whoami` i pokaż wynik.
 
 **Dlaczego:** ta reguła przez dwa tygodnie twierdziła, że agent nie ma dostępu, choć token projektu działał, więc agenci odsyłali właściciela do panelu bez sprawdzenia (#566). Osobno wtyczka MCP Cloudflare, zalogowana na inne konto, utworzyła bazę D1 na złym koncie i wywaliła build (#636).
 
@@ -60,7 +74,7 @@ Worker `zapiszprzepis` jest na koncie `7a4ca044…` (Szymon.spoko.space). Zanim 
 - **Panel w Claude in Chrome** (zalogowany jako Szymon.spoko.space): to, czego token nie obejmuje, np. Retry buildu, logi Workers Builds, D1. Gdy sesja nie ma Chrome, poproś właściciela.
 - **Wtyczka MCP Cloudflare: nigdy w tym projekcie.** Jest zalogowana na konto cnk.one (`fff59bee…`), nie na konto Workera.
 - `wrangler whoami` pokazuje inne konto albo błąd 10000: sesja nie ma tokenu projektu. To nie znaczy, że dostępu nie ma. Przed każdym zapisem sprawdź, czy konto to `7a4ca044…`.
-- Deploy kodu tylko przez Workers Builds z `master`. Nie deployuj z tej maszyny.
+- Deploy kodu tylko przez Workers Builds z `master` do `zapiszprzepis-app`. Nie deployuj z tej maszyny. Po merge sprawdź na commicie check „Workers Builds: zapiszprzepis-app” i czy `https://zapiszprzepis.pl/recipe-files-version.json` ma dzisiejszą datę. 2026-12-22 zielony check starego Workera wyglądał jak wdrożenie, a produkcja stała na wersji z 17.12.
 - `wrangler.jsonc` ma `vars` bez `keep_vars`, więc zwykła zmienna dodana w panelu znika przy najbliższym buildzie. Trwały przełącznik to wpis w `vars` (PR) albo sekret (`wrangler secret put`).
 
 ## Skeleton (`loading.tsx`) zawsze zgadza się z układem strony
