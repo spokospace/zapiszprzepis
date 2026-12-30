@@ -1,0 +1,9 @@
+# pnpm settings for the docs project. There is no `packages` list on purpose:
+# docs/ is a single project, separate from the app in the repository root.
+# This file also stops pnpm from picking up ../pnpm-workspace.yaml here.
+#
+# pnpm does not install a version published less than this many minutes ago
+# (360 = 6 hours). Without it pnpm 11 and later use 1440 (24 hours), pnpm 10
+# uses 0. Keep the value equal to ../pnpm-workspace.yaml and to
+# "minimumReleaseAge" in ../renovate.json.
+minimumReleaseAge: 360
