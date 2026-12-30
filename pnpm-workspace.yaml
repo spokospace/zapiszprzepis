@@ -1,0 +1,8 @@
+# pnpm settings for the root project. There is no `packages` list on purpose:
+# this is a single project, and docs/ is a separate project with its own
+# pnpm-workspace.yaml and lockfile.
+#
+# pnpm does not install a version published less than this many minutes ago
+# (360 = 6 hours). Keep the value equal to docs/pnpm-workspace.yaml and to
+# "minimumReleaseAge" in renovate.json.
+minimumReleaseAge: 360
