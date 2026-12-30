@@ -70,7 +70,9 @@ const worker = {
     const toHttps = httpsRedirect(request, env.NEXT_PUBLIC_SITE_URL)
     if (toHttps) return toHttps
     const { pathname } = new URL(request.url)
-    if (request.method === 'GET' && pathname === '/_next/image') {
+    // Every method: OpenNext's image handler ignores the method and throws when the source
+    // or the Images binding fails, so nothing may reach it around serveImage (#828).
+    if (pathname === '/_next/image') {
       return serveImage(
         request,
         (req) => handler.fetch(req, env, ctx),

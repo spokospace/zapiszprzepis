@@ -13,6 +13,11 @@
  * When a transform fails (e.g. the Images quota is used up), the visitor is sent
  * to the original photo instead of a broken image — only for the Supabase Storage
  * host, so the fallback can never be used as an open redirect.
+ *
+ * HEAD goes the same way as GET and gets the same headers without the body (#828).
+ * It used to skip this file: a crawler sent about 1,200 HEAD requests in three minutes,
+ * the Images binding answered 429 to 483 of them, OpenNext's handler threw, and nothing
+ * caught it (480 `scriptThrewException` invocations). Any other method is refused.
  */
 
 import { IMAGE_BASE_URL } from './image-host'
@@ -69,6 +74,17 @@ export function imageFallbackUrl(requestUrl: string, supabaseUrl: string | undef
   }
 }
 
+/**
+ * A redirect to the original photo. It names a content type because Cloudflare's asset
+ * router replaces a `/_next/image` answer for a remote `url` with 403 "Blocked" when the
+ * client is not a browser loading an image (no `Sec-Fetch-Dest: image`: crawlers, curl,
+ * every HEAD) and the type is neither `image/*` nor `text/plain`. `Response.redirect`
+ * sets none, so those clients never saw the fallback (#828).
+ */
+function redirectToOriginal(url: string): Response {
+  return new Response(null, { status: 302, headers: { Location: url, 'Content-Type': 'text/plain' } })
+}
+
 interface CacheLike {
   match(request: Request): Promise<Response | undefined>
   put(request: Request, response: Response): Promise<void>
@@ -86,9 +102,13 @@ export async function serveImage(
   ctx: WaitUntil,
   supabaseUrl: string | undefined,
 ): Promise<Response> {
+  const head = request.method === 'HEAD'
+  if (!head && request.method !== 'GET') {
+    return new Response('Method Not Allowed', { status: 405, headers: { Allow: 'GET, HEAD' } })
+  }
   const key = new Request(imageCacheKey(request.url, request.headers.get('Accept')))
   const cached = await cache.match(key)
-  if (cached) return cached
+  if (cached) return head ? new Response(null, cached) : cached
 
   let response: Response | null = null
   try {
@@ -99,13 +119,17 @@ export async function serveImage(
 
   if (!response || response.status >= 500) {
     const fallback = imageFallbackUrl(request.url, supabaseUrl)
-    if (fallback) return Response.redirect(fallback, 302)
+    if (fallback) return redirectToOriginal(fallback)
     return response ?? new Response('Image unavailable', { status: 502 })
   }
   if (!response.ok) return response
 
   const cacheable = new Response(response.body, response)
   cacheable.headers.set('Cache-Control', IMAGE_CACHE_CONTROL)
-  ctx.waitUntil(cache.put(key, cacheable.clone()))
-  return cacheable
+  // HEAD needs no body, so the whole image goes to the cache and the GET that follows is a hit.
+  const answer = head ? new Response(null, cacheable) : cacheable
+  const stored = head ? cacheable : cacheable.clone()
+  // Caught, so a refused entry is a log line and not a rejected waitUntil promise.
+  ctx.waitUntil(cache.put(key, stored).catch((error) => console.error('[image] cache store failed', error)))
+  return answer
 }

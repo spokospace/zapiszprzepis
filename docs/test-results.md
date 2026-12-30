@@ -6,6 +6,88 @@ Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichy
 
 ## 2026-12-30
 
+### Wyjątki `/_next/image` z 21.12: żądania HEAD omijały `serveImage` (#828) (10:15–10:35 UTC)
+
+**Co:** dlaczego 21.12.2026 o 16:27–16:29 UTC Worker `zapiszprzepis-app` zgłosił 480 × `scriptThrewException` na `/_next/image`, skąd wzięły się odpowiedzi 403 i czy obecny kod (Next 16.5.3, OpenNext 1.21.2) zachowuje się tak samo.
+
+**Jak:**
+
+1. Produkcja, tylko odczyt (GraphQL, token projektu, bez generowania ruchu), okno 16:26–16:31 UTC:
+   - strefa, `httpRequestsAdaptiveGroups` dla `/_next/image` z wymiarami `clientRequestHTTPMethodName edgeResponseStatus edgeResponseContentTypeName` oraz dla hosta `img.zapiszprzepis.pl` z `requestSource edgeResponseStatus cacheStatus`;
+   - konto, `workersSubrequestsAdaptiveGroups` (`scriptName: "zapiszprzepis-app"`, wymiary `hostname httpResponseStatus requestOutcome`), `imagesTransformationsAdaptiveGroups`, `workersInvocationsAdaptive` (`datetimeMinute status`, `sum{requests subrequests responseBodySize}`);
+   - REST `GET /accounts/{id}/workers/scripts/zapiszprzepis-app/versions/b237f8a5…` (bindingi wersji z 21.12).
+2. Lokalnie zbudowany Worker (WSL, `opennextjs-cloudflare build` z placeholderem Supabase jak w CI, potem `wrangler dev --local` tak jak `scripts/smoke-worker.mjs`; 4 rdzenie, `nice`). 26 przypadków, każdy metodą GET i HEAD: prawdziwe zdjęcie z `img.zapiszprzepis.pl` (kilkanaście pojedynczych żądań do produkcyjnego hosta zdjęć w dwóch przebiegach, bez serii), brakujący obiekt, niedozwolony host, złe `w`/`q`, brak i powtórzenie `url`, źródło na zamkniętym porcie oraz lokalny serwer zastępczy na `127.0.0.1:8798` (poprawne zdjęcie, uszkodzony plik WebP, 10 bajtów, pusta odpowiedź, HTML, 403, 404, 429, 500, zerwane połączenie, połączenie zerwane w połowie pliku, pętla przekierowań, odpowiedź po 9 s). Serwer zastępczy dopisano do listy dozwolonych hostów tylko w zbudowanym pliku `.open-next/cloudflare/images.js` kopii w WSL; reszta buildu bez zmian. Seria: 240 różnych adresów (20 źródeł × 12 szerokości, na przemian GET i HEAD), 40 naraz, wyłącznie do serwera zastępczego.
+3. Kod routera zasobów Cloudflare (`workers-shared/router-worker`) przeczytany w `miniflare/dist/src/workers/assets/router.worker.js`, kod bindingu Images w repozytorium `cloudflare/workerd` (`src/cloudflare/internal/images-api.ts`).
+4. Testy: `pnpm exec vitest run src/lib/image-cache.test.ts` i `node scripts/smoke-worker.mjs` na kodzie z `origin/master` i na poprawce.
+
+**Wynik:**
+
+Produkcja, 21.12 16:26–16:31 UTC:
+
+| Pomiar | Wartość |
+| --- | --- |
+| `/_next/image` według metody (strefa) | HEAD: 709 × 200 (381 `jpeg`, 328 `webp`) i 467 × 403 `text/plain`; GET: 9; PUT: 3 |
+| 403 na minutę (strefa) / wyjątki na minutę (Worker) | 16:27: 62 / 60; 16:28: 374 / 388; 16:29: 31 / 32 |
+| Podżądania Workera do `img.zapiszprzepis.pl` | 1187 × 200 (845 z pamięci krawędzi, 342 z R2), ani jednego 4xx/5xx |
+| Podżądania Workera do bindingu Images (host pusty) | 704 × 200 (średnio 34 kB) i **483 × 429** (średnio 70 bajtów) |
+| Transformacje Images zapisane w oknie 16:25–16:30 | 713, wszystkie z bindingu `zapiszprzepis-app` |
+| Wywołania z wyjątkiem | 480, po dokładnie 2 podżądania (źródło + Images), treść odpowiedzi 0 bajtów, P50 czasu 132 ms |
+| Wywołania udane w tych samych minutach | 733, P50 treści 27 kB |
+
+- **Crawler pytał metodą HEAD, nie GET.** `custom-worker.ts` kierował do `serveImage` tylko GET, więc HEAD szedł prosto do handlera OpenNext: bez pamięci krawędzi i bez `try/catch`. Handler nie patrzy na metodę i dla każdego HEAD pobiera źródło i wykonuje transformację.
+- **Binding Images odpowiedział 429 na 483 z 1187 wywołań** (do 1033 żądań na minutę). `output()` bindingu rzuca wtedy `ImagesError`, handler OpenNext tego nie łapie („Throws an exception on unexpected errors”), stąd 480 wyjątków. Źródło zdjęć było sprawne przez cały czas.
+- **403 nie pochodzi z aplikacji, z WAF-u ani z limitera.** Router zasobów Cloudflare dla `/_next/image` ze zdalnym `url` sprawdza typ odpowiedzi, gdy żądanie nie jest `GET` z nagłówkiem `Sec-Fetch-Dest: image` (crawlery, curl, każdy HEAD): odpowiedź bez `Content-Type` albo o typie innym niż `image/*` i `text/plain` zamienia na `403 Blocked` (`text/plain`). Odpowiedź błędu po wyjątku Workera też tak kończy.
+- Wersja `b237f8a5` miała te same bindingi co dziś (m.in. `images:IMAGES`, `NEXT_PUBLIC_SUPABASE_URL`) i handlery `fetch` + `scheduled`. Handler obrazów OpenNext 1.20.16 i 1.21.2 różni się tylko obsługą `/cdn-cgi/image/` w trybie deweloperskim.
+
+Lokalny Worker, kod z `origin/master` (pełna tabela 52 wierszy: przypadki z kodem 400 pominięte, GET i HEAD odpowiadają w nich tak samo):
+
+| Przypadek | GET | HEAD |
+| --- | --- | --- |
+| prawdziwe zdjęcie | 200 `image/webp`, `max-age=86400`, powtórka z pamięci w 16 ms | 200, `max-age=315360000, immutable`, powtórka 90 ms (bez pamięci) |
+| brakujący obiekt na `img.zapiszprzepis.pl`, serwer zastępczy 403 / 404 / 429 / 500 | kod źródła, `text/plain` | to samo |
+| uszkodzony plik WebP (binding rzuca `ImagesError` 9523) | 502 `Image unavailable` | **403 `text/plain`** |
+| zerwane połączenie ze źródłem | 502 | **403** |
+| połączenie zerwane w połowie pliku | 502 | **403** |
+| źródło na zamkniętym porcie (host z listy zapasowej) | **403 `Blocked`** zamiast 302 | **403** |
+| względny `url` z błędnym kodowaniem (`/%E0%A4%A`) | 502 | **500 `text/html`** (wyjątek bez podmiany przez router) |
+| pętla przekierowań / odpowiedź po 9 s | 508 / 504 | 508 / 504 |
+| POST z uszkodzonym plikiem | — | 403 `Blocked` (sprawdzone osobno `curl -X POST`) |
+
+- Odtworzono sygnaturę z produkcji: HEAD + wyjątek handlera = 403 `text/plain` bez treści.
+- Drugi błąd, niewidoczny w pomiarze z 21.12: przekierowanie zapasowe (`Response.redirect`, bez `Content-Type`) router zamienia na 403 każdemu klientowi bez `Sec-Fetch-Dest: image`. Awaryjne 302 do oryginału działało więc tylko w przeglądarkach.
+
+Po poprawce (HEAD i GET przez `serveImage`, inne metody 405, przekierowanie z `Content-Type: text/plain`, `cache.put` z `catch`):
+
+| Przypadek | GET | HEAD |
+| --- | --- | --- |
+| prawdziwe zdjęcie | 200, `max-age=86400`, powtórka 12 ms | 200, `max-age=86400`, 13–27 ms z pamięci |
+| uszkodzony plik WebP, zerwane połączenie, zerwane w połowie, błędne kodowanie | 502 | 502 |
+| źródło na zamkniętym porcie | 302 do oryginału | 302 do oryginału |
+| seria 240 adresów, 40 naraz | 120 × 200 | 120 × 200 (3,7 s) |
+
+| Test | Kod z `origin/master` | Poprawka |
+| --- | --- | --- |
+| `src/lib/image-cache.test.ts` (17 testów, 6 nowych) | 5 nie przechodzi | 17 przechodzi |
+| `node scripts/smoke-worker.mjs` (7 tras, 3 nowe) | 3 nie przechodzą: HEAD 403, GET 403 `Blocked`, POST 403 `Blocked` | 7 przechodzi (HEAD 302, GET 302, POST 405), 9,7 s |
+
+Hipotezy odrzucone:
+
+- Źródło odpowiada 4xx/5xx albo nie odpowiada: wszystkie 1187 podżądań do hosta zdjęć miało kod 200; lokalnie taki przypadek daje czysty kod źródła, 504 albo 508, bez wyjątku.
+- Adres spoza `remotePatterns`, złe `w`/`q`: zawsze 400 z walidacji, bez wyjątku.
+- Brak bindingu Images: wersja z 21.12 go miała; bez bindingu handler zwraca oryginał.
+- Limiter Workera (`ratelimits`) albo reguła strefy: żaden z czterech limiterów nie obsługuje tej trasy, a 403 ma typ `text/plain` i odpowiada 1:1 wyjątkom Workera.
+- Limit 50 podżądań albo połączeń: 2 podżądania na wywołanie.
+- Limit CPU: P50 2,8 ms.
+
+**Czego to nie dowodzi:**
+
+- Kodu 429 z bindingu Images nie odtworzono lokalnie: lokalny binding (sharp) nie ma limitów. Lokalnie rzuca ten sam `ImagesError` z tej samej funkcji (`throwErrorIfErrorResponse`) dla uszkodzonego pliku. Treść produkcyjnej odpowiedzi 429 i dokładny próg limitu są nieznane (logi wygasły).
+- Po poprawce nie mierzono produkcji. Warunek z issue (brak `scriptThrewException` przy następnym prawdziwym crawlu) da się sprawdzić dopiero po deployu i kolejnej serii; zapytanie: `workersInvocationsAdaptive` z wymiarem `status`.
+- Poprawka nie usuwa limitu Images: przy takiej serii część żądań dalej dostanie 429 z bindingu, tylko teraz kończy się to przekierowaniem 302 do oryginału zamiast wyjątkiem. Każdy HEAD bez wpisu w pamięci nadal wykonuje transformację (i zapisuje ją w pamięci dla GET).
+- Gdy źródło zrywa połączenie w połowie pliku, lokalny workerd wypisuje 2 × `Uncaught Error: Network connection lost` na żądanie, także po poprawce, mimo czystej odpowiedzi 502. To odrzucone obietnice wewnątrz OpenNext lub bindingu; nie sprawdzono, czy produkcja liczy je jako `scriptThrewException`. 21.12 ten przypadek nie wystąpił (wszystkie podżądania do źródła zakończone, kod 200).
+- 9 żądań GET i 3 PUT na `/_next/image` w oknie (HTTP/3: 5 × 504 i 3 × 204 bez treści, 3 × 302, 1 × 200) nie zostały wyjaśnione; wyglądają na operacje Cache API Workera, nie sprawdzono.
+- Zachowanie routera zasobów odczytano z kodu dołączonego do miniflare 5.20261217.1; zgodność z produkcją potwierdza tylko zgodność sygnatury (403 `text/plain` przy wyjątku).
+
 ### Trasy za błędami limitu zasobów Workera `zapiszprzepis-app` (#741) (09:55–10:05 UTC)
 
 **Co:** które adresy kończą się błędem limitu zasobów (`exceededResources`, błąd 1102) na produkcyjnym Workerze `zapiszprzepis-app`. Okno z issue (2026-11-06, stary Worker `zapiszprzepis`) jest poza retencją logów, więc zmierzono całe życie nowego Workera: 2026-12-17 – 2026-12-30 10:00 UTC.

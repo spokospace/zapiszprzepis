@@ -20,8 +20,8 @@ function setup(handle: (req: Request) => Promise<Response>) {
   const waits: Promise<unknown>[] = []
   const ctx = { waitUntil: (p: Promise<unknown>) => void waits.push(p) }
   const handler = vi.fn(handle)
-  const serve = async (accept = 'image/avif,image/webp,*/*', url = IMAGE_URL) => {
-    const res = await serveImage(new Request(url, { headers: { Accept: accept } }), handler, cache, ctx, SUPABASE)
+  const serve = async (accept = 'image/avif,image/webp,*/*', url = IMAGE_URL, method = 'GET') => {
+    const res = await serveImage(new Request(url, { method, headers: { Accept: accept } }), handler, cache, ctx, SUPABASE)
     await Promise.all(waits)
     return res
   }
@@ -120,9 +120,78 @@ describe('serveImage', () => {
     expect(failed.status).toBe(302)
   })
 
+  // Cloudflare's asset router turns a `/_next/image` answer without an image or text/plain
+  // type into 403 "Blocked" for every client that is not a browser loading an image (#828).
+  it('gives the fallback redirect a content type, so a crawler is not answered 403', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const redirect = await setup(async () => {
+      throw new Error('Unexpected error response 429')
+    }).serve('*/*')
+    expect(redirect.status).toBe(302)
+    expect(redirect.headers.get('Content-Type')).toBe('text/plain')
+  })
+
   it('passes a client error through uncached', async () => {
     const { cache, serve } = setup(async () => new Response('bad', { status: 400 }))
     expect((await serve()).status).toBe(400)
     expect(cache.store.size).toBe(0)
+  })
+
+  describe('HEAD and other methods (#828)', () => {
+    it('answers HEAD with the headers of GET and no body, and stores the image for the GET that follows', async () => {
+      const { handler, serve } = setup(async () => new Response('small', { headers: { 'Content-Type': 'image/webp' } }))
+      const head = await serve('image/webp', IMAGE_URL, 'HEAD')
+      expect(head.status).toBe(200)
+      expect(head.headers.get('Content-Type')).toBe('image/webp')
+      expect(head.headers.get('Cache-Control')).toBe(IMAGE_CACHE_CONTROL)
+      expect(await head.text()).toBe('')
+
+      const get = await serve('image/webp')
+      expect(await get.text()).toBe('small')
+      expect(handler).toHaveBeenCalledTimes(1)
+    })
+
+    it('answers HEAD from the cache without the body', async () => {
+      const { handler, serve } = setup(async () => new Response('small', { headers: { 'Content-Type': 'image/webp' } }))
+      await serve('image/webp')
+      const head = await serve('image/webp', IMAGE_URL, 'HEAD')
+      expect(head.status).toBe(200)
+      expect(head.headers.get('Content-Type')).toBe('image/webp')
+      expect(await head.text()).toBe('')
+      expect(handler).toHaveBeenCalledTimes(1)
+    })
+
+    it('answers HEAD with the fallback redirect when the transform throws', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+      const head = await setup(async () => {
+        throw new Error('Unexpected error response 429')
+      }).serve('*/*', IMAGE_URL, 'HEAD')
+      expect(head.status).toBe(302)
+      expect(head.headers.get('Location')).toBe(PHOTO)
+    })
+
+    it('refuses other methods without running the transform', async () => {
+      const { handler, serve } = setup(async () => new Response('img'))
+      const post = await serve('*/*', IMAGE_URL, 'POST')
+      expect(post.status).toBe(405)
+      expect(post.headers.get('Allow')).toBe('GET, HEAD')
+      expect(handler).not.toHaveBeenCalled()
+    })
+  })
+
+  it('does not fail the request when the cache refuses the entry', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const waits: Promise<unknown>[] = []
+    const cache = { match: async () => undefined, put: async () => Promise.reject(new Error('cache down')) }
+    const res = await serveImage(
+      new Request(IMAGE_URL),
+      async () => new Response('small', { headers: { 'Content-Type': 'image/webp' } }),
+      cache,
+      { waitUntil: (p) => void waits.push(p) },
+      SUPABASE,
+    )
+    expect(await res.text()).toBe('small')
+    await expect(Promise.all(waits)).resolves.toBeDefined()
+    expect(error).toHaveBeenCalledWith('[image] cache store failed', expect.any(Error))
   })
 })
