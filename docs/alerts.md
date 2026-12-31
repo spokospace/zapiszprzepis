@@ -40,6 +40,25 @@ URL is the credential: it is never logged (the log line names the job, not the U
 URL that is not `https` is refused. A monitor that is down is logged and ignored; it never
 fails the job it reports.
 
+## The database backup (GitHub Action, #372)
+
+The daily `pg_dump` backup runs in GitHub Actions (`.github/workflows/backup.yml`, template
+`scripts/backup/backup.workflow.yml`, 02:17 UTC), not in the Worker. It has two alarms:
+
+1. **Heartbeat.** The last step, `scripts/backup/heartbeat.sh`, pings the monitor after every
+   run, success or failure (`<url>/fail`). Create a third check with period 1 day and grace
+   2 hours: a missing ping then raises the alert 26 hours after the last good run, which also
+   covers a workflow that never started. Set the check URL as the GitHub repository secret
+   `BACKUP_HEARTBEAT_URL` (not the Worker secrets above; this is a separate check from
+   `HEARTBEAT_URL_BACKUP`). Without it the run shows a warning annotation and nobody is alerted.
+2. **Freshness.** At 09:17 UTC the `freshness` job (`scripts/backup/check-fresh.sh`) reads
+   `db/latest.json` in the backup bucket and fails when the newest verified backup is more than
+   26 hours old or unreadable. GitHub mails the owner about the failed run. It also proves the
+   bucket really holds a backup, which the heartbeat cannot.
+
+A missing backup secret fails the run (and so reports `/fail`), it never looks like success.
+Pings carry no body; the check URL is a secret and is never printed.
+
 ## Not covered yet
 
 The five-minute watchdog cron, server and browser error reports, and the privacy-policy

@@ -1,14 +1,22 @@
 # TO INSTALL: copy this file to .github/workflows/backup.yml. The agent token cannot push files
 # under .github/workflows (no `workflow` scope), so the owner commits it.
-# Database backup to R2 (#372). Slice 1: run by hand (Actions -> Backup -> Run workflow);
-# the daily schedule and the heartbeat come in the next slice. Restore steps: docs/restore.md.
+# Database backup to R2 (#372). Runs daily at 02:17 UTC and by hand (Actions -> Backup -> Run
+# workflow). Restore steps: docs/restore.md. Alerts: docs/alerts.md.
 #
 # Secrets (repository secrets, set by the owner): BACKUP_DATABASE_URL (Supabase session pooler
 # string), R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY. A missing one fails the run.
+# BACKUP_HEARTBEAT_URL (monitor check URL) is what mails the owner when a run fails or never
+# happens; without it the run only shows a warning.
 # The dump holds personal data: it is never uploaded as an artifact or printed.
+#
+# Two alarms: the heartbeat monitor (a failed run, or no report within the grace time) and the
+# `freshness` job at 09:17 UTC, which fails the run when the newest backup in R2 is over 26 h old.
 name: Backup
 
 on:
+  schedule:
+    - cron: '17 2 * * *'
+    - cron: '17 9 * * *'
   workflow_dispatch:
 
 permissions:
@@ -21,6 +29,7 @@ concurrency:
 jobs:
   backup:
     name: Dump public and auth to R2
+    if: github.event_name == 'workflow_dispatch' || github.event.schedule == '17 2 * * *'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -43,3 +52,24 @@ jobs:
           R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
           R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
         run: bash scripts/backup/pg-backup.sh
+      # Runs after success, failure and cancellation alike. A run that never starts is caught by
+      # the monitor's missing ping instead.
+      - name: Report to the heartbeat monitor
+        if: always()
+        env:
+          BACKUP_HEARTBEAT_URL: ${{ secrets.BACKUP_HEARTBEAT_URL }}
+        run: bash scripts/backup/heartbeat.sh "${{ job.status }}"
+
+  freshness:
+    name: Newest backup is under 26 h old
+    if: github.event.schedule == '17 9 * * *'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check db/latest.json
+        env:
+          R2_ACCOUNT_ID: ${{ secrets.R2_ACCOUNT_ID }}
+          R2_ACCESS_KEY_ID: ${{ secrets.R2_ACCESS_KEY_ID }}
+          R2_SECRET_ACCESS_KEY: ${{ secrets.R2_SECRET_ACCESS_KEY }}
+        run: bash scripts/backup/check-fresh.sh
