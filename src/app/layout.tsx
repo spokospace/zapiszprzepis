@@ -6,6 +6,7 @@ import { GREETING_SCRIPT } from "@/lib/greeting-cache";
 import { SPEECH_SCRIPT } from "@/lib/speech";
 import { HOME_DESCRIPTION, HOME_TITLE } from "@/lib/home-meta";
 import { PWARegister } from "./components/pwa-register";
+import { RscFileFetch } from "./components/rsc-file-fetch";
 import { SiteFooter } from "./components/site-footer";
 import { TextScaleApplier } from "./components/text-scale-applier";
 import { TimerProvider } from "./components/timer-provider";
@@ -72,6 +73,8 @@ export default function RootLayout({
         </TimerProvider>
         <SiteFooter />
         <PWARegister />
+        {/* In-app links to pages saved as files read the page's payload file (#740). */}
+        <RscFileFetch />
         {/* Applies the saved text-size level (zp-text-scale) app-wide by owning the
             `--text-scale` write; the control itself lives on /wyswietlanie. */}
         <TextScaleApplier />
