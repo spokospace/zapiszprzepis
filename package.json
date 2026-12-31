@@ -2,7 +2,7 @@
   "name": "bootstrap-scaffold",
   "version": "0.2.0",
   "private": true,
-  "packageManager": "pnpm@10.34.10",
+  "packageManager": "pnpm@10.34.11",
   "scripts": {
     "dev": "next dev",
     "build": "next build && node scripts/export-recipe-files.mjs",
@@ -48,7 +48,8 @@
     "test:e2e": "playwright test",
     "test:e2e:ui": "playwright test --ui",
     "test:reflow": "playwright test --project=reflow --project=phone --project=layout --reporter=list",
-    "test:skeleton": "playwright test --project=skeleton --reporter=list"
+    "test:skeleton": "playwright test --project=skeleton --reporter=list",
+    "test:saved-pages": "playwright test --project=saved-pages --reporter=list"
   },
   "dependencies": {
     "@opennextjs/cloudflare": "^1.20.15",

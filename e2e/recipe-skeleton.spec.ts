@@ -80,8 +80,10 @@ for (const width of WIDTHS) {
     // Hold the navigation's RSC request so loading.tsx stays on screen.
     let release!: () => void
     const gate = new Promise<void>((resolve) => (release = resolve))
+    // A recipe saved as a file answers the click from its payload file (#740, rscFilePath in
+    // src/lib/rsc-files.ts); one without a file from the page's own address.
     await page.route(
-      (url) => url.pathname === path && url.searchParams.has('_rsc'),
+      (url) => (url.pathname === path || url.pathname === `/_rsc${path}.txt`) && url.searchParams.has('_rsc'),
       async (route) => {
         // Only the click's own request is held; a prefetch is the one that carries the skeleton.
         if (!route.request().headers()['next-router-prefetch']) await gate
