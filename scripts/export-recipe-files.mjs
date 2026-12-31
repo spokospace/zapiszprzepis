@@ -148,24 +148,58 @@ export function clearPayloads(root = process.cwd()) {
   rmSync(join(root, 'public/_rsc'), { recursive: true, force: true })
 }
 
-// A whole answer of this build: every row ends with a line break, the first row names the
-// build, and a render that threw half way leaves an error row (`3:E{"digest":…}`).
-const isPayload = (page, buildId) =>
+/**
+ * True when the answer holds an error row (`3:E{"digest":…}`), which a render that threw half
+ * way leaves. Rows are `{id}:{tag}…` and end with a line break, except a text row
+ * (`{id}:T{bytes in hex},` and that many bytes), which the next row follows on the same line.
+ */
+export function hasErrorRow(body) {
+  const bytes = Buffer.from(body)
+  let at = 0
+  while (at < bytes.length) {
+    const colon = bytes.indexOf(':', at)
+    if (colon < 0) return false
+    const tag = String.fromCharCode(bytes[colon + 1])
+    if (tag === 'E') return true
+    const comma = tag === 'T' ? bytes.indexOf(',', colon) : -1
+    const length = comma < 0 ? NaN : parseInt(bytes.toString('latin1', colon + 2, comma), 16)
+    const end = Number.isNaN(length) ? bytes.indexOf('\n', colon) : comma + length
+    if (end < 0) return false
+    at = end + 1
+  }
+  return false
+}
+
+// A whole answer of this build for this very page: the last row ends with a line break, the
+// first row names the build, no row is an error, and no redirect led to another page (a recipe
+// merged between the two requests would save the other recipe's payload under this address).
+const isPayload = (page, path, buildId) =>
   page?.status === 200 &&
+  page.path === path &&
   page.type.startsWith('text/x-component') &&
   page.body.endsWith('\n') &&
   page.body.includes(`"b":"${buildId}"`) &&
-  !/^[0-9a-f]+:E\{/m.test(page.body)
+  !hasErrorRow(page.body)
+
+/**
+ * What to shout when clearly fewer payloads than pages were saved, or null. The build goes on:
+ * every link still works, but each click on a page without a payload costs one more Worker
+ * request (the 404), and after a Next.js update that changes the answer it would be every click.
+ */
+export function payloadShortfall(payloads, pages) {
+  if (payloads >= pages * MIN_SHARE) return null
+  return `only ${payloads} RSC payloads for ${pages} saved pages: links to the others ask the Worker (isPayload in scripts/export-recipe-files.mjs no longer matches the answer?)`
+}
 
 /**
  * Saves the RSC payload of a page that was just saved as HTML. A payload that failed leaves no
- * file: the link then loads the page in full, as every link did before #740.
+ * file: the link then asks the Worker, as it does for a recipe added after the build.
  */
 export async function savePayload(path, fetchPayload, buildId, root = process.cwd()) {
   const name = rscFile(path)
   if (!name) return false
   const page = await fetchPayload(path).catch(() => null)
-  if (!isPayload(page, buildId)) return false
+  if (!isPayload(page, path, buildId)) return false
   const file = join(root, 'public', name)
   mkdirSync(dirname(file), { recursive: true })
   writeFileSync(file, page.body)
@@ -340,7 +374,12 @@ async function exportFromServer(slugs, usernames) {
     // reader comes from. Next first redirects to the address with the `_rsc` value it expects.
     const openPayload = async (path) => {
       const response = await fetch(`http://localhost:${PORT}${path}`, { headers: { RSC: '1' } })
-      return { status: response.status, type: response.headers.get('content-type') ?? '', body: await response.text() }
+      return {
+        status: response.status,
+        path: new URL(response.url).pathname,
+        type: response.headers.get('content-type') ?? '',
+        body: await response.text(),
+      }
     }
     let payloads = 0
     const payload = async (path) => {
@@ -365,7 +404,10 @@ async function exportFromServer(slugs, usernames) {
       deadline: Date.now() + TIME_LIMIT_MS,
       afterSave: (slug) => payload(`/przepis/${slug}`),
     })
-    console.log(`[recipe-files] ${payloads} RSC payloads saved`)
+    const pages = 1 + (home ? 1 : 0) + savedCategories.length + savedProfiles.length + exported.length
+    console.log(`[recipe-files] ${payloads} RSC payloads saved for ${pages} pages`)
+    const shortfall = payloadShortfall(payloads, pages)
+    if (shortfall) console.error(`[recipe-files] WARNING: ${shortfall}`)
     // Last: the route's answer is the list as it is now, after every page above was read.
     const sitemap = await exportSitemap(() => open('/sitemap.xml'))
     if (sitemap === 0) console.error('[recipe-files] /sitemap.xml lists no recipes, so it stays on the Worker')

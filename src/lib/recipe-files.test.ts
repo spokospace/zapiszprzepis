@@ -16,6 +16,8 @@ import {
   profileNames,
   recipeCategories,
   savePayload,
+  hasErrorRow,
+  payloadShortfall,
   sitemapRecipeCount,
   sitemapShortfall,
   versionToSave,
@@ -392,8 +394,9 @@ describe('savePayload', () => {
 
   const BUILD = 'build-1'
   const BODY = `0:{"b":"${BUILD}","q":""}\n1:"$Sreact.fragment"\n`
-  const answer = (over: Partial<{ status: number; type: string; body: string }> = {}) => async () => ({
+  const answer = (over: Partial<{ status: number; path: string; type: string; body: string }> = {}) => async (path: string) => ({
     status: 200,
+    path,
     type: 'text/x-component',
     body: BODY,
     ...over,
@@ -417,7 +420,7 @@ describe('savePayload', () => {
   it('asks for the page it was given', async () => {
     const root = project()
     const asked: string[] = []
-    await savePayload('/przepis/sernik', async (path: string) => (asked.push(path), answer()()), BUILD, root)
+    await savePayload('/przepis/sernik', async (path: string) => (asked.push(path), answer()(path)), BUILD, root)
     expect(asked).toEqual(['/przepis/sernik'])
   })
 
@@ -426,11 +429,28 @@ describe('savePayload', () => {
     ['a page in place of the payload', { type: 'text/html; charset=utf-8', body: '<html></html>\n' }],
     ['a cut-off answer', { body: BODY.slice(0, -1) }],
     ['a render that threw half way', { body: `${BODY}7:E{"digest":"123"}\n` }],
+    ['an error row right after a text row', { body: `${BODY}5:T8,zażół7:E{"digest":"123"}\n` }],
+    ['a redirect to another page', { path: '/przepis/sernik-krolewski' }],
     ['the payload of another build', { body: BODY.replace(BUILD, 'build-0') }],
   ])('saves nothing for %s', async (_name, over) => {
     const root = project()
     expect(await savePayload('/przepis/sernik', answer(over), BUILD, root)).toBe(false)
     expect(existsSync(join(root, 'public/_rsc'))).toBe(false)
+  })
+
+  it('keeps a payload whose text only looks like an error row', async () => {
+    const root = project()
+    const text = 'a\n7:E{"x":1}\n'
+    const body = `${BODY}5:T${Buffer.byteLength(text).toString(16)},${text}6:"ok"\n`
+    expect(hasErrorRow(body)).toBe(false)
+    expect(await savePayload('/przepis/sernik', answer({ body }), BUILD, root)).toBe(true)
+  })
+
+  it('reports clearly fewer payloads than pages, and nothing for a few misses', () => {
+    expect(payloadShortfall(950, 951)).toBeNull()
+    expect(payloadShortfall(900, 951)).toBeNull()
+    expect(payloadShortfall(0, 951)).toContain('only 0 RSC payloads for 951 saved pages')
+    expect(payloadShortfall(800, 951)).toContain('only 800')
   })
 
   it('saves nothing for a failed request, or for a path that is no saved page', async () => {

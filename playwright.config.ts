@@ -11,6 +11,8 @@ const PHONE = /(menu-drawer|system-font)\.spec\.ts/
 const LAYOUT = /(recipe-layout|recipe-list-bar)\.spec\.ts/
 // Needs a production server (see the spec): `next dev` does not prefetch loading.tsx.
 const SKELETON = /(recipe|search)-skeleton\.spec\.ts/
+// Needs a production server too: the payload-file fetch is off in `next dev` (#740).
+const SAVED_PAGES = /saved-page-links\.spec\.ts/
 const IMAGE_ALLOWLIST = /image-optimizer-allowlist\.spec\.ts/
 const HEALTH = /health-endpoint\.spec\.ts/
 
@@ -32,7 +34,7 @@ export default defineConfig({
     },
     {
       name: 'chromium',
-      testIgnore: [REFLOW, PHONE, LAYOUT, SKELETON, IMAGE_ALLOWLIST, HEALTH],
+      testIgnore: [REFLOW, PHONE, LAYOUT, SKELETON, SAVED_PAGES, IMAGE_ALLOWLIST, HEALTH],
       use: {
         ...devices['Desktop Chrome'],
         storageState: 'e2e/.auth/user.json',
@@ -83,6 +85,13 @@ export default defineConfig({
     {
       name: 'skeleton',
       testMatch: SKELETON,
+      use: { ...devices['Desktop Chrome'] },
+    },
+    // Links between pages saved as files (#740), against a production build like `skeleton`:
+    // `E2E_PORT=7733 pnpm test:saved-pages`. Guest-only, no sign-in.
+    {
+      name: 'saved-pages',
+      testMatch: SAVED_PAGES,
       use: { ...devices['Desktop Chrome'] },
     },
   ],

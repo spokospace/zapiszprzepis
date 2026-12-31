@@ -78,6 +78,15 @@ describe('rscFileRequest', () => {
     expect(rscFileRequest(...navigation('/przepis/sernik?_rsc=1', { 'Next-Router-Segment-Prefetch': '/_tree' }), ORIGIN)).toBeNull()
   })
 
+  // `<Link prefetch>` (the neighbours in recipe-list-bar.tsx): Next 16.5.3 first asks for the
+  // route tree with the prefetch headers, which a saved page answers with its HTML, so the full
+  // prefetch that would follow never starts. If it did, it is a navigation request sent ahead
+  // of time (no prefetch header, by Next's own comment), and gets the same file a click gets.
+  it('cannot tell a full prefetch from a navigation, and answers both with the file', () => {
+    const request = navigation('/przepis/sernik?_rsc=1', { 'Next-Router-State-Tree': '%5B%22%22%5D' })
+    expect(rscFileRequest(...request, ORIGIN)?.pathname).toBe('/_rsc/przepis/sernik.txt')
+  })
+
   it('leaves alone everything that is not a navigation to a saved page', () => {
     const [url, init] = navigation('/przepis/sernik?_rsc=1')
     expect(rscFileRequest(url, { ...init, headers: {} }, ORIGIN), 'a plain request').toBeNull()

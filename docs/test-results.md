@@ -6,6 +6,33 @@ Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichy
 
 ## 2026-12-31
 
+### Po przeglądzie PR #832: link do tej samej strony z innym query, poprzedni/następny, eksport (09:45–10:10 UTC)
+
+**Co:** czy po przejściu na pliki z danymi RSC lista kategorii i profilu nadąża za adresem, gdy link prowadzi do tej samej strony z innym query; co robi `<Link prefetch>` (poprzedni/następny przepis) dla strony z pliku; trzy poprawki eksportu.
+
+**Jak:** lokalnie `next build` + eksport 4 przepisów, `next start` za serwerem zastępującym warstwę plików (jak we wpisie niżej; profil `/u/tola` zapisany ręcznie jako plik HTML i plik z danymi). Przeglądarka w aplikacji, znacznik `window.__mark`, własne opakowanie `fetch` zapisujące nagłówki żądań routera. Nowy test `e2e/saved-page-links.spec.ts` (`pnpm test:saved-pages`): na zwykłym `next start` udaje pliki przez `page.route` (adres strony odpowiada HTML-em bez względu na query i nagłówki, `/_rsc/….txt` danymi wyrenderowanymi bez query).
+
+**Wynik:**
+
+| Sprawdzenie | Przed poprawką (5c28bfc) | Po poprawce |
+|---|---|---|
+| `/przepisy/ciasta?tag=szybkie` → „Ciasta” w pasku kategorii | adres `/przepisy/ciasta`, lista dalej „3 przepisy: szybkie” (błąd; przed #740 to kliknięcie było pełnym wczytaniem) | „Wszystkie: 248 przepisów”, 24 karty, bez przeładowania |
+| `e2e/saved-page-links.spec.ts`, test „the category link in the bar clears a tag filter” | nie przechodzi („76 przepisów: biszkoptowe” zamiast „Wszystkie: 248 przepisów”) | 3 z 3 przechodzą |
+| tag → inna kategoria („Zupy”) | działało (inna strona, komponent montowany od nowa) | działa, „Wszystkie: 37 przepisów” |
+| chip tagu, „Wyczyść”, „Pokaż kolejne”, Wstecz ×2 na kategorii | działało | działa, żadnego żądania do serwera |
+| profil `/u/tola?kategoria=ciasta`: chip „Desery”, „Wszystkie”, „Pokaż kolejne”, Wstecz ×2 | działało (na profilu nie ma linku do samego profilu poza chipami) | działa, żadnego żądania do serwera |
+| przepis → „Dodane przez” (profil bez pliku) → chip kategorii | — | nawigacja klienta: 404 dla `/_rsc/u/….txt`, potem odpowiedź Workera; chip filtruje |
+| lista → przepis → „Następny” → „Poprzedni” → Wstecz → „Wróć: Ciasta” | działało | działa, po jednym pliku `/_rsc/przepis/….txt` na kliknięcie |
+| wyszukiwarka w nagłówku → wynik → przepis → Wstecz | — | wysłanie formularza to zwykłe wczytanie dokumentu `/szukaj?q=` (tak jak przed #740); przepis z wyników to nawigacja klienta z pliku, „Wróć: Wyniki” |
+| zalogowany (konto QA, pełny dostęp): tag → „Ciasta” w pasku → przepis | — | filtr czyści się bez przeładowania; przepis po nawigacji klienta i po pełnym wczytaniu ten sam (5 zdjęć, „Zapisz w ulubionych”) |
+
+- **Przyczyna:** `useLocationSearch` czytał `window.location.search` i słuchał tylko `popstate` oraz własnego zdarzenia. Plik HTML i plik z danymi są wyrenderowane bez query, więc router przy linku do tej samej strony zostawia komponent na miejscu i nic nie każe mu odczytać adresu ponownie. Teraz query pochodzi z routera (`useSearchParams`), a przed hydratacją dalej jest puste, więc plik pasuje do każdego query.
+- **Pierwsza klatka po miękkiej nawigacji (uwaga 2 z przeglądu):** router zmienia `window.location` dopiero przy zatwierdzeniu, więc stary hook przy montowaniu innej kategorii mógł przez jeden render widzieć query poprzedniej strony; `useSyncExternalStore` poprawiał to zaraz po zatwierdzeniu, a `RecipeListSnapshot` zapisywał wtedy listę drugi raz, już dobrą, więc zły zapis nie zostawał. Nie zmierzyłem tej jednej klatki. Po poprawce nie ma jej skąd wziąć: query i drzewo strony pochodzą z tego samego renderu routera.
+- **`<Link prefetch>` (poprzedni/następny):** po przewinięciu do przycisków router wysyła najpierw prefetch drzewa (`Next-Router-Prefetch: 1`, `Next-Router-Segment-Prefetch: /_tree`); strona z pliku odpowiada na niego HTML-em, więc pełny prefetch w ogóle się nie zaczyna. Kliknięcie „Następny” to zwykłe żądanie nawigacji, które czyta plik: nowy nagłówek po 54 ms (lokalnie). Pełny prefetch w Next 16.5.3 nie ma nagłówka `Next-Router-Prefetch` (kod `segment-cache/cache.js`), więc gdyby ruszył, dostałby ten sam plik co kliknięcie; opisane w `rsc-files.ts` i w teście.
+- **Eksport:** dane RSC są zapisywane tylko wtedy, gdy odpowiedź przyszła spod tego samego adresu (przekierowanie do innego przepisu = brak pliku); wiersz błędu jest wykrywany także zaraz po wierszu tekstowym (`hasErrorRow` czyta wiersze po kolei); log mówi „N RSC payloads saved for M pages”, a gdy N < 90% M, build wypisuje `WARNING: only N RSC payloads for M saved pages…` na stderr i idzie dalej. Lokalnie: „19 RSC payloads saved for 19 pages”.
+
+**Czego to nie dowodzi:** niczego na produkcji. Wariant prefetchu „tylko metadane” nie był osobno wywoływany. Pełny prefetch, który trafia w plik, nie wystąpił w przeglądarce, więc jego przyjęcie przez router znam tylko z kodu. `e2e/saved-page-links.spec.ts` nie jest uruchamiany w CI (jak pozostałe testy Playwright).
+
 ### Linki w aplikacji do stron z plików: pełne wczytanie dziś, plik z danymi RSC po zmianie (#740) (07:40–08:50 UTC)
 
 **Co:** co dostaje router Next.js (16.5.3), gdy link w aplikacji prowadzi do strony zapisanej jako plik, ile to kosztuje, i czy po zapisaniu danych RSC jako plików (`/_rsc/….txt`, `src/lib/rsc-files.ts`) przejście jest nawigacją po stronie klienta bez Workera.

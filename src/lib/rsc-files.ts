@@ -57,7 +57,10 @@ function header(init: FetchInit, name: string): string | null {
 /**
  * The payload file to try for this request, or null to leave the request alone. Only a
  * navigation qualifies: a GET with `RSC: 1` to a saved page on this origin. A prefetch
- * (`Next-Router-Prefetch`, `Next-Router-Segment-Prefetch`) expects another answer format.
+ * (`Next-Router-Prefetch`, `Next-Router-Segment-Prefetch`) expects another answer format. A
+ * full prefetch (`<Link prefetch>`) carries neither header: it is a navigation request sent
+ * ahead of time and would get the file too, but it only follows a route-tree prefetch, which a
+ * saved page answers with HTML, so for these pages it never starts (Next 16.5.3).
  * The query is kept: the service worker leaves alone any address with `_rsc` in it.
  */
 export function rscFileRequest(input: FetchInput, init: FetchInit, origin: string): URL | null {
