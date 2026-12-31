@@ -3,6 +3,8 @@
 // przepis/{slug}.html and never starts the Worker. One recipe that fails stays on the Worker.
 // /sitemap.xml is saved the same way, so it lists the recipes this build read, and so are the
 // category lists and the public profiles /u/{username}.
+// Each saved page also gets its RSC payload under public/_rsc/, which an in-app link reads in
+// place of the page's own address (#740, src/lib/rsc-files.ts).
 // recipe-files.json is a list of slugs, or "all" for every public recipe; [] serves every
 // recipe and /szukaj from the Worker again.
 //
@@ -16,7 +18,7 @@
 // then the content and the inline script that swaps it in, so it needs JavaScript like today.
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 const PORT = 3977
@@ -34,7 +36,15 @@ const MIN_SHARE = 0.9
 // The recipe's structured data is written only once the recipe has been read.
 const isRecipePage = (html) => html.includes('"@type":"Recipe"') && html.includes('</html>')
 
-export async function exportRecipeFiles(slugs, fetchPage, { root = process.cwd(), deadline = Infinity } = {}) {
+/**
+ * `afterSave(slug)` runs once a recipe's file is written, before the next recipe is read: the
+ * payload is saved there, seconds after the page, so both hold the same reading of the recipe.
+ *
+ * @param {string[]} slugs
+ * @param {(slug: string) => Promise<{ status: number, html: string } | null | undefined>} fetchPage
+ * @param {{ root?: string, deadline?: number, afterSave?: (slug: string) => unknown }} [options]
+ */
+export async function exportRecipeFiles(slugs, fetchPage, { root = process.cwd(), deadline = Infinity, afterSave } = {}) {
   const to = join(root, 'public/przepis')
   rmSync(to, { recursive: true, force: true })
   const exported = []
@@ -47,6 +57,7 @@ export async function exportRecipeFiles(slugs, fetchPage, { root = process.cwd()
       mkdirSync(to, { recursive: true })
       writeFileSync(join(to, `${slug}.html`), page.html)
       exported.push(slug)
+      await afterSave?.(slug)
     }
   }
   await Promise.all(Array.from({ length: PARALLEL }, work))
@@ -121,6 +132,45 @@ async function exportMarkedPages(to, marker, names, fetchPage) {
 
 // The shape of a generated username (isUsernameShape in src/lib/public-profile.ts): safe in a file name.
 const USERNAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+// The pages that get a payload: the same list as FILE_BACKED in src/lib/rsc-files.ts.
+const PAYLOAD_PAGE_RE = /^\/(?:szukaj|(?:przepis|przepisy|u)\/[a-z0-9]+(?:-[a-z0-9]+)*)?$/
+
+/**
+ * Where a page's RSC payload is saved under public/, or null for a page that gets none. The
+ * browser asks for the same path (rscFilePath in src/lib/rsc-files.ts; rsc-files.test.ts keeps
+ * the two equal). `.txt` because static assets then send text/plain, which Cloudflare compresses.
+ */
+export const rscFile = (path) => (PAYLOAD_PAGE_RE.test(path) ? `_rsc${path === '/' ? '/index' : path}.txt` : null)
+
+/** Removes the payloads of an earlier build. */
+export function clearPayloads(root = process.cwd()) {
+  rmSync(join(root, 'public/_rsc'), { recursive: true, force: true })
+}
+
+// A whole answer of this build: every row ends with a line break, the first row names the
+// build, and a render that threw half way leaves an error row (`3:E{"digest":…}`).
+const isPayload = (page, buildId) =>
+  page?.status === 200 &&
+  page.type.startsWith('text/x-component') &&
+  page.body.endsWith('\n') &&
+  page.body.includes(`"b":"${buildId}"`) &&
+  !/^[0-9a-f]+:E\{/m.test(page.body)
+
+/**
+ * Saves the RSC payload of a page that was just saved as HTML. A payload that failed leaves no
+ * file: the link then loads the page in full, as every link did before #740.
+ */
+export async function savePayload(path, fetchPayload, buildId, root = process.cwd()) {
+  const name = rscFile(path)
+  if (!name) return false
+  const page = await fetchPayload(path).catch(() => null)
+  if (!isPayload(page, buildId)) return false
+  const file = join(root, 'public', name)
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, page.body)
+  return true
+}
 
 /** The people with a public recipe, each once: the profiles the sitemap lists. */
 export function profileNames(rows) {
@@ -269,6 +319,7 @@ async function clearFiles() {
   await exportCategoryPages([], async () => null)
   await exportProfilePages([], async () => null)
   clearSitemap()
+  clearPayloads()
   return { exported: await exportRecipeFiles([]), home: false, sitemap: 0 }
 }
 
@@ -276,6 +327,8 @@ async function exportFromServer(slugs, usernames) {
   // A build cache could bring back the last build's entries, with the old recipes in them.
   clearDataCache()
   clearSitemap()
+  clearPayloads()
+  const buildId = readFileSync('.next/BUILD_ID', 'utf8').trim()
   const server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', String(PORT)], { stdio: 'inherit' })
   try {
     await waitForServer()
@@ -283,18 +336,36 @@ async function exportFromServer(slugs, usernames) {
       const response = await fetch(`http://localhost:${PORT}${path}`, { redirect: 'manual' })
       return { status: response.status, html: await response.text() }
     }
-    if (!(await exportSearchPage(() => open('/szukaj')))) console.error('[recipe-files] /szukaj stays on the Worker')
+    // Without the router's state tree the answer holds the whole page, which fits any page the
+    // reader comes from. Next first redirects to the address with the `_rsc` value it expects.
+    const openPayload = async (path) => {
+      const response = await fetch(`http://localhost:${PORT}${path}`, { headers: { RSC: '1' } })
+      return { status: response.status, type: response.headers.get('content-type') ?? '', body: await response.text() }
+    }
+    let payloads = 0
+    const payload = async (path) => {
+      if (await savePayload(path, openPayload, buildId)) payloads++
+    }
+    if (await exportSearchPage(() => open('/szukaj'))) await payload('/szukaj')
+    else console.error('[recipe-files] /szukaj stays on the Worker')
     const home = await exportHomePage(() => open('/'))
-    if (!home) console.error('[recipe-files] / stays on the Worker')
+    if (home) await payload('/')
+    else console.error('[recipe-files] / stays on the Worker')
     const categories = recipeCategories()
     const savedCategories = await exportCategoryPages(categories, (category) => open(`/przepisy/${category}`))
+    for (const category of savedCategories) await payload(`/przepisy/${category}`)
     const missed = categories.filter((category) => !savedCategories.includes(category))
     if (missed.length > 0) console.error(`[recipe-files] categories stay on the Worker: ${missed.join(', ')}`)
     const savedProfiles = await exportProfilePages(usernames, (username) => open(`/u/${username}`))
+    for (const username of savedProfiles) await payload(`/u/${username}`)
     const missedProfiles = usernames.filter((username) => !savedProfiles.includes(username))
     if (missedProfiles.length > 0) console.error(`[recipe-files] profiles stay on the Worker: ${missedProfiles.join(', ')}`)
     else console.log(`[recipe-files] ${savedProfiles.length} profiles saved`)
-    const exported = await exportRecipeFiles(slugs, (slug) => open(`/przepis/${slug}`), { deadline: Date.now() + TIME_LIMIT_MS })
+    const exported = await exportRecipeFiles(slugs, (slug) => open(`/przepis/${slug}`), {
+      deadline: Date.now() + TIME_LIMIT_MS,
+      afterSave: (slug) => payload(`/przepis/${slug}`),
+    })
+    console.log(`[recipe-files] ${payloads} RSC payloads saved`)
     // Last: the route's answer is the list as it is now, after every page above was read.
     const sitemap = await exportSitemap(() => open('/sitemap.xml'))
     if (sitemap === 0) console.error('[recipe-files] /sitemap.xml lists no recipes, so it stays on the Worker')

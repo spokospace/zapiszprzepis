@@ -11,10 +11,14 @@ describe('public/_headers', () => {
   })
 
   it('leaves everything else, such as sw.js, on the revalidating default', () => {
-    expect(rules.match(/^\//gm)).toHaveLength(6)
+    expect(rules.match(/^\//gm)).toHaveLength(7)
     // [ \t]+, not \s+: \s also matches the blank line between blocks, and the search then
     // backtracks exponentially in the number of blocks (over 5 s with six).
     expect(rules).not.toMatch(/^\/przepisy?\/\*(?:\r?\n[ \t]+.*)*Cache-Control/m)
+  })
+
+  it('keeps the RSC payload files out of search results (#740)', () => {
+    expect(rules).toMatch(/^\/_rsc\/\*\r?\n[ \t]+X-Robots-Tag: noindex/m)
   })
 
   it('gives recipe, category and profile files the headers the middleware gives a rendered page', () => {

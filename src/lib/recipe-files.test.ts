@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 import {
   clearDataCache,
+  clearPayloads,
   clearSitemap,
   exportCategoryPages,
   exportHomePage,
@@ -14,6 +15,7 @@ import {
   exportSitemap,
   profileNames,
   recipeCategories,
+  savePayload,
   sitemapRecipeCount,
   sitemapShortfall,
   versionToSave,
@@ -360,5 +362,94 @@ describe('exportRecipeFiles', () => {
     writeFileSync(join(root, 'public/przepis/stary.html'), 'stary')
     expect(await exportRecipeFiles([], async () => null, { root })).toEqual([])
     expect(existsSync(join(root, 'public/przepis'))).toBe(false)
+  })
+
+  it('runs afterSave for each saved recipe, and for no other', async () => {
+    const root = project()
+    const saved: string[] = []
+    const fetchPage = async (slug: string) => ({ status: slug === 'brak' ? 404 : 200, html: PAGE })
+    await exportRecipeFiles(['sernik', 'brak'], fetchPage, {
+      root,
+      afterSave: async (slug: string) => {
+        // The page is on disk before its payload is asked for.
+        expect(existsSync(join(root, `public/przepis/${slug}.html`))).toBe(true)
+        saved.push(slug)
+      },
+    })
+    expect(saved).toEqual(['sernik'])
+  })
+})
+
+describe('savePayload', () => {
+  const roots: string[] = []
+  afterEach(() => roots.splice(0).forEach((root) => rmSync(root, { recursive: true, force: true })))
+
+  function project() {
+    const root = mkdtempSync(join(tmpdir(), 'rsc-files-'))
+    roots.push(root)
+    return root
+  }
+
+  const BUILD = 'build-1'
+  const BODY = `0:{"b":"${BUILD}","q":""}\n1:"$Sreact.fragment"\n`
+  const answer = (over: Partial<{ status: number; type: string; body: string }> = {}) => async () => ({
+    status: 200,
+    type: 'text/x-component',
+    body: BODY,
+    ...over,
+  })
+
+  it('saves the payload of each kind of page where the browser asks for it', async () => {
+    const root = project()
+    const files: Record<string, string> = {
+      '/': 'index.txt',
+      '/szukaj': 'szukaj.txt',
+      '/przepis/sernik': 'przepis/sernik.txt',
+      '/przepisy/ciasta': 'przepisy/ciasta.txt',
+      '/u/ania': 'u/ania.txt',
+    }
+    for (const [path, file] of Object.entries(files)) {
+      expect(await savePayload(path, answer(), BUILD, root), path).toBe(true)
+      expect(readFileSync(join(root, 'public/_rsc', file), 'utf8'), path).toBe(BODY)
+    }
+  })
+
+  it('asks for the page it was given', async () => {
+    const root = project()
+    const asked: string[] = []
+    await savePayload('/przepis/sernik', async (path: string) => (asked.push(path), answer()()), BUILD, root)
+    expect(asked).toEqual(['/przepis/sernik'])
+  })
+
+  it.each([
+    ['a missing page', { status: 404 }],
+    ['a page in place of the payload', { type: 'text/html; charset=utf-8', body: '<html></html>\n' }],
+    ['a cut-off answer', { body: BODY.slice(0, -1) }],
+    ['a render that threw half way', { body: `${BODY}7:E{"digest":"123"}\n` }],
+    ['the payload of another build', { body: BODY.replace(BUILD, 'build-0') }],
+  ])('saves nothing for %s', async (_name, over) => {
+    const root = project()
+    expect(await savePayload('/przepis/sernik', answer(over), BUILD, root)).toBe(false)
+    expect(existsSync(join(root, 'public/_rsc'))).toBe(false)
+  })
+
+  it('saves nothing for a failed request, or for a path that is no saved page', async () => {
+    const root = project()
+    const refused = async () => {
+      throw new Error('refused')
+    }
+    expect(await savePayload('/przepis/sernik', refused, BUILD, root)).toBe(false)
+    expect(await savePayload('/przepis/../../.env', answer(), BUILD, root)).toBe(false)
+    expect(await savePayload('/ulubione', answer(), BUILD, root)).toBe(false)
+    expect(existsSync(join(root, 'public/_rsc'))).toBe(false)
+  })
+
+  it('clearPayloads removes the payloads of an earlier build, and is quiet without any', () => {
+    const root = project()
+    mkdirSync(join(root, 'public/_rsc/przepis'), { recursive: true })
+    writeFileSync(join(root, 'public/_rsc/przepis/stary.txt'), 'stary')
+    clearPayloads(root)
+    expect(existsSync(join(root, 'public/_rsc'))).toBe(false)
+    expect(() => clearPayloads(root)).not.toThrow()
   })
 })

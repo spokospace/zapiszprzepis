@@ -4,6 +4,88 @@ Dziennik pomiarów produkcji i prób rozwiązań. Nowe wpisy na górze, godziny 
 
 Przed porównywaniem liczb: testy obciążeniowe rozdzielaj co najmniej 30 cichymi minutami, bo błędy trwają dłużej niż samo obciążenie. Pomiary zrobione kilka minut po sobie nie są porównywalne.
 
+## 2026-12-31
+
+### Linki w aplikacji do stron z plików: pełne wczytanie dziś, plik z danymi RSC po zmianie (#740) (07:40–08:50 UTC)
+
+**Co:** co dostaje router Next.js (16.5.3), gdy link w aplikacji prowadzi do strony zapisanej jako plik, ile to kosztuje, i czy po zapisaniu danych RSC jako plików (`/_rsc/….txt`, `src/lib/rsc-files.ts`) przejście jest nawigacją po stronie klienta bez Workera.
+
+**Jak:**
+
+1. Produkcja (`release` 94b715b63382), pojedyncze żądania `curl`: dokument, żądanie nawigacji (`RSC: 1`, `Next-Router-State-Tree`, `Next-Url`, `?_rsc=`) i prefetch (`Next-Router-Prefetch: 1`, `Next-Router-Segment-Prefetch: /_tree`) dla `/przepis/zapiekanka`, `/szukaj`, `/` i `/przepisy/ciasta`; do tego `/login?_rsc=` z `RSC: 1` dla porównania z trasą Workera.
+2. Produkcja, przeglądarka w aplikacji (gość, bez service workera): `/przepisy/ciasta` → kliknięcie karty przepisu → „Następny przepis”. Znacznik `window.__mark` ustawiony przed kliknięciem (pełne wczytanie go kasuje), `performance.getEntriesByType('navigation' | 'resource')`. Osobno `/przepisy/zupy`: 7 s po wczytaniu, z przewinięciem o 600 px, lista żądań z `_rsc`.
+3. Kod routera przeczytany w `node_modules/next/dist/client/components` (`router-reducer/fetch-server-response.js`, `app-router-state.js`, `segment-cache/decode-server-response.js`).
+4. Lokalnie: `next build` + `scripts/export-recipe-files.mjs` z listą 4 przepisów (kategorie eksportują się wszystkie), `next start` i przed nim mały serwer zastępujący warstwę plików Cloudflare (plik odpowiada pierwszy, bez względu na nagłówki i query; reszta idzie do `next start`; brak pliku `/_rsc/` = 404). Ta sama przeglądarka, te same kroki. Zalogowany: sesja konta QA (`/api/dev/login?as=full` na `next dev` pod `localhost`, ciasteczko wspólne dla portów).
+5. Zbudowany Worker (WSL, `opennextjs-cloudflare build` z tą samą listą 4 przepisów, `wrangler dev --local`; 6 rdzeni, `nice`): `curl` i ta sama przeglądarka; `pnpm measure:worker`; liczba plików w `.open-next/assets`.
+
+**Wynik:**
+
+Produkcja dziś (przed zmianą):
+
+| Żądanie | Odpowiedź |
+| --- | --- |
+| Dokument, nawigacja RSC i prefetch dla każdej z 4 stron z plików | to samo: `200`, `Content-Type: text/html`, ten sam `ETag`, `Cache-Control: public, max-age=0, must-revalidate`, `CF-Cache-Status: HIT`, bez `Vary`, bez `x-opennext` (Worker się nie uruchamia) |
+| `/login?_rsc=abc12` z `RSC: 1` (trasa Workera) | `307` na `/login?_rsc=<właściwa wartość>`, `x-opennext: 1` (Next sprawdza `_rsc` względem nagłówków) |
+
+- **Twierdzenie z #740 potwierdzone.** Kliknięcie karty na `/przepisy/ciasta` i potem „Następny przepis”: w obu przypadkach jedno żądanie `…?_rsc=…` (odpowiedź HTML), po nim pełne wczytanie dokumentu; `window.__mark` znika. Router wymaga typu `text/x-component`, inaczej robi zwykłą nawigację przeglądarki.
+- Koszt jednego przejścia lista → przepis dziś: 2 pobrania tego samego HTML (zmierzone 21,4 kB + 21,4 kB po kompresji dla `/przepis/kolejny-twarogowy-sztollen`) i ponowny start całej aplikacji w przeglądarce. Worker: 0 wywołań.
+- **Prefetch marnuje więcej niż kliknięcie.** `/przepisy/zupy`, 7 s po wczytaniu z jednym przewinięciem: 32 żądania prefetch (po dwa na widoczną kartę: z `?from=kategoria` i bez), każde zwraca cały HTML przepisu, 21,6–26,8 kB po kompresji, razem ok. 810 kB, których router nie może użyć. Tak jest od przejścia na pliki; ta zmiana tego nie rusza (patrz „Czego to nie dowodzi”).
+
+Po zmianie, lokalnie (serwer zastępczy i zbudowany Worker, wynik ten sam):
+
+| Krok | Żądania | Dokument | Worker |
+| --- | --- | --- | --- |
+| lista → przepis z plikiem | 1 × `/_rsc/przepis/{slug}.txt` | nie (`__mark` zostaje) | nie (plik statyczny) |
+| przepis → następny przepis z plikiem | 1 × `/_rsc/przepis/{slug}.txt` | nie | nie |
+| przepis → kategoria, → `/szukaj`, „← Wróć” | 1 × `/_rsc/….txt` albo 0 (strona z pamięci routera) | nie | nie |
+| to samo po nieudanym prefetchu tej strony (HTML) | jak wyżej | nie | nie |
+| przepis bez pliku | `/_rsc/….txt` → 404 (wartownik w `custom-worker.ts`), potem zwykłe żądanie RSC → `text/x-component` | nie | tak, 2 wywołania (404 bez Next.js + render jak dziś) |
+| plik z innym identyfikatorem builda (karta sprzed wdrożenia) | 1 × `/_rsc/….txt`, potem pełne wczytanie właściwego adresu | tak, jedno, czyste | nie |
+
+- `?from=kategoria` działa po nawigacji klienta: plik jest zapisany bez query, a nagłówek pokazuje „← Ciasta” (adres czyta przeglądarka).
+- Zalogowany (konto QA z pełnym dostępem), `/przepis/kolejny-twarogowy-sztollen` po nawigacji klienta i po pełnym wczytaniu: to samo menu zalogowanego, przycisk „Zapisz w ulubionych”, 12 zdjęć kroków (przyciski „Powiększ zdjęcie do kroku N”), 18 obrazów, ta sama lista przycisków i długość tekstu.
+- Zbudowany Worker: `/_rsc/przepis/zapiekanka.txt?from=kategoria&_rsc=abc12` → `200`, `Content-Type: text/plain; charset=utf-8`, `X-Robots-Tag: noindex`, 71 116 bajtów; `/_rsc/przepis/nie-ma-takiego.txt` → `404`, `text/plain`, „Not found”; `/przepis/zapiekanka` z `RSC: 1` → dalej HTML z pliku (jak na produkcji). Przeglądarka na tym Workerze: 3 przejścia, 3 pliki `/_rsc/`, jeden dokument (pierwszy).
+
+Rozmiary (surowe / `gzip -6`; Cloudflare kompresuje `text/plain` sam, zwykle Brotli, więc liczby z produkcji będą trochę inne):
+
+| Strona | Dane RSC (plik) | HTML |
+| --- | --- | --- |
+| `/przepis/kolejny-twarogowy-sztollen` | 39,6 kB / 8,4 kB | 147,3 kB / 21,7 kB |
+| `/przepis/zapiekanka` | 71,1 kB / 11,6 kB | 214,9 kB / 28,6 kB |
+| `/przepis/bulki-poznanskie-jak-dawniej` | 81,3 kB / 12,8 kB | 245,2 kB / 30,8 kB |
+| `/przepisy/ciasta` | 99,9 kB / 17,1 kB | 287,9 kB / 32,4 kB |
+| `/` | 33,8 kB / 7,4 kB | 108,3 kB / 16,9 kB |
+| `/szukaj` | 13,7 kB / 3,4 kB | 53,2 kB / 9,3 kB |
+
+Przejście lista → przepis (sztollen): dziś ok. 43 kB w 2 żądaniach i pełne wczytanie; po zmianie ok. 8,4 kB w 1 żądaniu, bez wczytania dokumentu.
+
+Limity i budżet:
+
+| Pomiar | Wartość |
+| --- | --- |
+| Worker (`pnpm measure:worker`, build z WSL) | 10 300 KiB surowe, 2158 KiB gzip; budżet 2900 KiB |
+| Pliki w `.open-next/assets` przy 4 przepisach i 13 kategoriach | 118, w tym 19 HTML i 19 plików `/_rsc/` |
+| Szacunek dla produkcji (mapa strony: 932 przepisy, 13 kategorii, 3 profile, `/`, `/szukaj`) | ok. 1030 plików dziś → ok. 1980 po zmianie (951 plików `/_rsc/`) |
+| Limit Cloudflare (Workers Free, dokumentacja z 2026-12-31) | 20 000 plików na wersję, 25 MiB na plik |
+| Eksport: żądania do lokalnego serwera | 2 na stronę zamiast 1 (HTML, zaraz po nim dane tej samej strony) |
+
+**Odrzucone:**
+
+- **Reguła przepisująca w strefie** (URL Rewrite na nagłówek `RSC`, plan ze specyfikacji): ustawienie poza repozytorium, nie wdraża się razem z buildem, nie da się go sprawdzić przed produkcją, a chybienie i tak wymagałoby obsługi w Workerze. Warstwa plików sama nie umie wybierać po nagłówku (`_redirects`, `_headers`, `run_worker_first` działają po ścieżce).
+- **`run_worker_first` dla `/przepis/*`:** Worker odpowiadałby z pliku bez renderu, ale uruchamiałby się przy każdym wejściu na przepis, czyli odwrotnie niż cel #740.
+- **Przepisywanie w service workerze:** przy pierwszej wizycie i bez service workera nic by nie dało; `public/sw.js` celowo nie dotyka żądań RSC.
+- **Rozszerzenie `.rsc`:** nieznane rozszerzenie dostaje `application/octet-stream`, którego Cloudflare nie kompresuje; `.txt` daje `text/plain` (tak samo robi Next w trybie `output: 'export'`).
+- **Jeden osobny przebieg po dane na końcu eksportu:** dane powstawałyby minuty po HTML tej samej strony; teraz skrypt pyta o nie zaraz po zapisaniu HTML.
+
+**Czego to nie dowodzi:**
+
+- Nic z „po zmianie” nie jest zmierzone na produkcji: typ i kompresja pliku `.txt` na krawędzi Cloudflare, czas builda z ok. 950 dodatkowymi żądaniami, liczba plików po pełnym eksporcie. Do sprawdzenia po scaleniu: `curl -sI https://zapiszprzepis.pl/_rsc/przepis/zapiekanka.txt` (200, `text/plain`, bez `x-opennext`), to samo z `--compressed -w '%{size_download}'`, kliknięcie karty i „Następny przepis” w przeglądarce (jedno żądanie `/_rsc/`, brak dokumentu), `/_rsc/przepis/nie-ma-takiego.txt` → 404 „Not found”, log builda (`[recipe-files] N RSC payloads saved`, N ≈ liczba przepisów + 18), `pnpm smoke:prod`.
+- Prefetch został bez zmian: dalej pobiera HTML, którego router nie użyje (ok. 810 kB na `/przepisy/zupy`). Osobna zmiana: odpowiadać na prefetch z pliku albo nie wysyłać go dla stron z plików.
+- CPU wartownika 404 w Workerze nie jest zmierzone (odpowiada przed Next.js; lokalnie 26–54 ms czasu ściany w `wrangler dev`, co nie mówi nic o CPU na produkcji).
+- Service worker: lokalnie nie był aktywny. Żądanie pliku zachowuje `?_rsc=`, a `public/sw.js` pomija każdy adres z `_rsc` (test `src/lib/sw.test.ts`), ale w przeglądarce z aktywnym service workerem nikt tego nie kliknął.
+- Test `e2e/recipe-skeleton.spec.ts` (zmieniony warunek wstrzymywania żądania) nie był uruchomiony: wymaga pełnego builda z eksportem wszystkich przepisów.
+- Sprawdzone w jednej przeglądarce (Chromium w aplikacji), nie w Safari ani Firefoksie. Zachowanie routera wynika z kodu Next 16.5.3; aktualizacja Next może je zmienić, a wtedy link wraca do pełnego wczytania (nie do błędu), bo każda nieudana próba kończy się zwykłym żądaniem.
+
 ## 2026-12-30
 
 ### Wyjątki `/_next/image` z 21.12: żądania HEAD omijały `serveImage` (#828) (10:15–10:35 UTC)

@@ -49,6 +49,23 @@ Profil `/u/{username}` każdej osoby, która ma publiczny przepis, jest zapisywa
 - Na Workerze zostają: profil bez publicznych przepisów (nie ma go w mapie, ma `noindex`), profil założony po ostatnim buildzie i nazwa bez profilu (404). Te adresy nadal odpowiadają 500, gdy baza nie odpowiada.
 - Pliki dostają nagłówki bezpieczeństwa z `public/_headers` (`/u/*`), bo middleware Workera ich nie widzi.
 
+## Linki w aplikacji: plik z danymi strony (`/_rsc/…`)
+
+Kliknięcie linku w aplikacji nie pobiera całej strony: router Next.js prosi o dane strony (RSC) pod tym samym adresem, z nagłówkiem `RSC: 1`. Warstwa plików Cloudflare nie patrzy na nagłówki, więc odpowiadała plikiem HTML, a Next.js wczytywał wtedy stronę od nowa (dwa pobrania HTML i utrata stanu strony). Od #740 jest tak:
+
+- Build zapisuje obok każdej zapisanej strony jej dane: `public/_rsc/przepis/{slug}.txt`, `public/_rsc/przepisy/{kategoria}.txt`, `public/_rsc/u/{username}.txt`, `public/_rsc/szukaj.txt` i `public/_rsc/index.txt` (strona główna). Skrypt pyta o nie zaraz po zapisaniu HTML tej samej strony, żądaniem z `RSC: 1` bez drzewa routera, więc odpowiedź zawiera całą stronę i pasuje niezależnie od tego, skąd przychodzi czytelnik.
+- W przeglądarce `installRscFileFetch` (`src/lib/rsc-files.ts`, włączany w `src/app/layout.tsx`, tylko w buildzie produkcyjnym) opakowuje `fetch`: żądanie nawigacji (GET, `RSC: 1`, bez nagłówków prefetch) do zapisanej strony idzie najpierw po plik `/_rsc/….txt`. Next.js nie ma ustawienia na adres tych żądań, dlatego jest to opakowanie `fetch`, a nie konfiguracja.
+- Plik jest zwykłym zasobem statycznym: Worker się nie uruchamia. Rozszerzenie `.txt` daje typ `text/plain`, który Cloudflare kompresuje.
+- Brak pliku (przepis dodany po buildzie, slug scalony albo ukryty): `custom-worker.ts` odpowiada na adres `/_rsc/….txt` kodem 404 bez uruchamiania Next.js, a przeglądarka ponawia zwykłe żądanie pod adresem strony, jak przed #740. W konsoli przeglądarki zostaje wtedy jeden wpis 404.
+- Dane, które nie zapisały się podczas builda (błąd, ucięta odpowiedź, inny identyfikator builda), nie mają pliku. Link wczytuje wtedy stronę w całości, jak przed #740.
+- Prefetch (linki widoczne na ekranie) nie korzysta z plików i działa jak wcześniej.
+
+**Ten sam build, zawsze.** Dane, HTML i `/_next/static` trafiają na produkcję w jednym wdrożeniu. Karta otwarta przed wdrożeniem dostaje dane z nowego builda; mają inny identyfikator builda (`"b"` w pierwszym wierszu) niż kod w karcie, więc Next.js wczytuje stronę w całości. Tak samo zachowuje się po każdym wdrożeniu przy stronach z Workera.
+
+**Wyłączenie:** usuń `<RscFileFetch />` z `src/app/layout.tsx` (linki wracają do pełnego wczytania strony). Pliki `/_rsc/` mogą zostać, nic ich wtedy nie czyta.
+
+Dla zalogowanych nic się nie zmienia: plik jest zbudowany bez sesji, a serce, przyciski właściciela, galeria i zdjęcia kroków dochodzą w przeglądarce, tak samo po kliknięciu linku jak po pełnym wczytaniu.
+
 ## Mapa strony jako plik
 
 `/sitemap.xml` jest zapisywana podczas builda jako `public/sitemap.xml`: skrypt pobiera odpowiedź trasy `src/app/sitemap.ts` z właśnie zbudowanego serwera, po wszystkich przepisach. Mapa wymienia więc przepisy z chwili builda, razem z `lastmod`, i nie zależy od tego, czy baza odpowiada w chwili, gdy pyta robot. Odświeża się z plikami przepisów (ten sam cron i deploy hook).

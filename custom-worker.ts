@@ -39,6 +39,7 @@ import { httpsRedirect } from './src/lib/https-redirect'
 import { serveGuestPage } from './src/lib/html-cache'
 import { requestRecipeFilesBuild } from './src/lib/recipe-files-refresh'
 import { runPostDeployCheck } from './src/lib/post-deploy-check'
+import { isRscFilePath } from './src/lib/rsc-files'
 
 const KEEP_ALIVE_CRON = '0 4 * * *'
 const BACKUP_CRON = '30 3 * * *'
@@ -70,6 +71,11 @@ const worker = {
     const toHttps = httpsRedirect(request, env.NEXT_PUBLIC_SITE_URL)
     if (toHttps) return toHttps
     const { pathname } = new URL(request.url)
+    // A page's RSC payload is a static file (#740). An address that reaches the Worker has no
+    // file, and Next.js would read it as a private page and spend a render on a redirect.
+    if (isRscFilePath(pathname)) {
+      return new Response('Not found', { status: 404, headers: { 'Content-Type': 'text/plain', 'Cache-Control': 'no-store' } })
+    }
     // Every method: OpenNext's image handler ignores the method and throws when the source
     // or the Images binding fails, so nothing may reach it around serveImage (#828).
     if (pathname === '/_next/image') {

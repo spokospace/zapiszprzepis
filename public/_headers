@@ -33,6 +33,11 @@
   X-Content-Type-Options: nosniff
   Strict-Transport-Security: max-age=63072000; includeSubDomains
 
+# RSC payloads of the pages above (#740): read by in-app links, never a page of their own.
+/_rsc/*
+  X-Robots-Tag: noindex
+  X-Content-Type-Options: nosniff
+
 /u/*
   Content-Security-Policy: default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; img-src 'self' data: blob: https:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self' https://wvrlgddgdddwmgzbvtij.supabase.co wss://wvrlgddgdddwmgzbvtij.supabase.co; frame-src https://www.youtube-nocookie.com
   X-Frame-Options: DENY
